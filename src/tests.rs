@@ -98,7 +98,7 @@ async fn parcours_du_launcher() {
     assert!(page.contains("Mistly Launcher"));
     assert!(h.get("content-security-policy").unwrap().to_str().unwrap().contains("frame-ancestors 'none'"));
     assert_eq!(h.get("cache-control").unwrap(), "no-store");
-    assert_eq!(h.get("referrer-policy").unwrap(), "no-referrer");
+    assert_eq!(h.get("referrer-policy").unwrap(), "same-origin");
 
     // une autre origine ne peut pas autoriser à la place du joueur
     let corps = format!("csrf={csrf}&demande={demande}&accepter=1");

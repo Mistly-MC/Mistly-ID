@@ -37,7 +37,7 @@ La clé privée (`MISTID_SIGNING_KEY`) n'existe que dans Mistly ID ; elle est re
 - Cookies `__Host-` : `Secure`, `HttpOnly`, `SameSite=Lax`, sans `Domain` : aucun autre sous-domaine de mistly.cc ne peut les lire ni les poser.
 - Chaque formulaire : en-tête `Origin` obligatoire et égal à `MISTID_URL`, plus un jeton anti-CSRF propre à la session.
 - Nouvel identifiant de session à chaque connexion (pas de fixation) ; « Déconnecter partout » ; bannissement = sessions fermées et jetons révoqués.
-- `Cache-Control: no-store`, `Referrer-Policy: no-referrer` (les codes ne partent pas dans un Referer), HSTS, `nosniff`, COOP/CORP.
+- `Cache-Control: no-store`, `Referrer-Policy: same-origin` (les codes ne partent pas dans un Referer vers un autre site ; pas `no-referrer`, qui ferait envoyer `Origin: null` à nos propres formulaires), HSTS, `nosniff`, COOP/CORP.
 - Corps de requête limité à 16 Kio, délai de 30 s par requête.
 
 ## Abus
