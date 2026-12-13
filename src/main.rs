@@ -24,6 +24,7 @@ mod fournisseurs;
 mod oauth;
 mod outils;
 mod pages;
+mod scene;
 mod stockage;
 
 use axum::Router;
@@ -45,24 +46,26 @@ pub struct Etat {
 
 /// En-têtes de sécurité de toutes les réponses.
 async fn securite(req: Request, next: Next) -> Response {
-    let style = req.uri().path() == "/style.css";
+    let style = req.uri().path() == "/style.css" || req.uri().path().starts_with("/assets/");
     let mut res = next.run(req).await;
     let h = res.headers_mut();
     let mut mettre = |nom: &'static str, valeur: &'static str| {
         h.insert(nom, HeaderValue::from_static(valeur));
     };
-    // aucun script, aucune image ou police d'ailleurs ; les formulaires ne vont que chez nous,
+    // aucun script, aucun style en ligne, aucune image ou police d'ailleurs ; les formulaires ne vont que chez nous,
     // chez Google et Discord (connexion) et vers le launcher (127.0.0.1, après l'autorisation)
     mettre(
         "content-security-policy",
-        "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self' https://accounts.google.com https://discord.com http://127.0.0.1:*; \
+        "default-src 'none'; style-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self' https://accounts.google.com https://discord.com http://127.0.0.1:*; \
          frame-ancestors 'none'; base-uri 'none'",
     );
     mettre("strict-transport-security", "max-age=63072000; includeSubDomains");
     mettre("x-content-type-options", "nosniff");
     mettre("x-frame-options", "DENY");
-    // les codes et états des adresses ne partent jamais dans un Referer
-    mettre("referrer-policy", "no-referrer");
+    // les codes et états des adresses ne partent jamais dans un Referer vers un autre site.
+    // Pas `no-referrer` : le navigateur enverrait alors `Origin: null` avec nos propres
+    // formulaires, et la vérification de l'origine les refuserait tous.
+    mettre("referrer-policy", "same-origin");
     mettre("cross-origin-opener-policy", "same-origin");
     mettre("cross-origin-resource-policy", "same-origin");
     mettre("permissions-policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()");
@@ -97,6 +100,7 @@ pub fn routes(etat: Arc<Etat>) -> Router {
     Router::new()
         .route("/", get(pages::accueil))
         .route("/style.css", get(pages::style))
+        .route("/assets/{fichier}", get(pages::ressource))
         .route("/login/{fournisseur}", post(pages::commencer))
         .route("/login/{fournisseur}/callback", get(pages::rappel))
         .route("/logout", post(pages::deconnexion))

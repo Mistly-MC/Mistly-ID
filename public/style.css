@@ -1,62 +1,163 @@
-/* Mistly ID : noir, Geist si installée, boutons blancs en pilule */
-:root {
-  color-scheme: dark;
-  --fond: #000;
-  --carte: #0b0b0c;
-  --bord: #1f1f22;
-  --texte: #f4f4f5;
-  --discret: #8b8b93;
-  --ok: #4ade80;
-  --erreur: #f87171;
+/* Mistly ID : la mise en page de la connexion admin de mistly.cc (à gauche le formulaire, à droite
+   le paysage en pixel art). Aucun script et aucun style en ligne (CSP). */
+@font-face{font-family:"Geist";src:url(/assets/Geist-latin.woff2) format("woff2");font-weight:100 900;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Geist";src:url(/assets/Geist-latin-ext.woff2) format("woff2");font-weight:100 900;font-display:swap;unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"Geist Mono";src:url(/assets/GeistMono-latin.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:Silkscreen;src:url(/assets/Silkscreen-Regular.woff2) format("woff2");font-weight:400;font-display:swap}
+
+:root{
+  color-scheme:dark;
+  --fg-rgb:255 255 255;
+  --text:#fafafa;--muted:#a1a1aa;--dim:#71717a;
+  --solid:#fafafa;--on-solid:#09090b;
+  --g:#8fe0bd;--bad:#f87171;--ok:#8fe0bd;
+  --champ:#111114;--champ-2:#18181c;
+  --line:rgb(var(--fg-rgb) / .09);
+  --sans:"Geist",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"Geist Mono",ui-monospace,"Cascadia Code",Menlo,Consolas,monospace;
+  --pixel:Silkscreen,ui-monospace,monospace;
 }
-* { box-sizing: border-box; }
-html, body { margin: 0; background: var(--fond); color: var(--texte); }
-body {
-  font: 15px/1.5 Geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  min-height: 100vh; display: flex; flex-direction: column; align-items: center;
-  padding: 48px 16px 24px;
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--sans);font-size:14px;line-height:1.55;background:#050507;color:var(--text);-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+p{margin:0}
+h1,h2{margin:0}
+code{font-family:var(--mono);font-size:12px;color:var(--dim)}
+::selection{background:rgb(206 218 245 / .3)}
+.ic{width:16px;height:16px;flex:none}
+
+/* ── Cadre : colonne + paysage ── */
+.lg{display:grid;grid-template-columns:minmax(340px,440px) minmax(0,1fr);gap:14px;min-height:100vh;padding:14px}
+.large .lg{grid-template-columns:minmax(380px,580px) minmax(0,1fr);align-items:start}
+.lg-side{display:flex;flex-direction:column;min-height:calc(100vh - 28px);padding:22px 26px}
+.lg-host{align-self:flex-start;display:inline-flex;align-items:center;gap:8px;font-family:var(--mono);font-size:11.5px;color:var(--dim)}
+.lg-host:hover{color:var(--text)}
+.lg-host i{width:6px;height:6px;border-radius:50%;background:var(--g);box-shadow:0 0 8px var(--g)}
+.lg-main{display:flex;flex-direction:column;align-items:center;width:100%;max-width:320px;margin:auto;padding:32px 0;text-align:center;animation:lg-in .6s cubic-bezier(.2,.7,.2,1)}
+.large .lg-main{max-width:none;align-items:stretch;text-align:left;margin:28px 0 auto;gap:12px}
+@keyframes lg-in{from{opacity:0;transform:translateY(12px)}}
+.lg-logo{width:56px;height:56px;image-rendering:pixelated;filter:drop-shadow(0 6px 24px rgb(142 170 240 / .35))}
+.lg-main h1{margin-top:14px;font-size:26px;font-weight:500;letter-spacing:-.03em}
+.lg-main h1 strong{font-weight:700}
+.lg-sub{margin:2px 0 24px;font-size:13.5px;color:var(--dim)}
+.lg-main>p{margin-bottom:14px;color:var(--muted)}
+.lg-main>ul{margin:0 0 18px;padding-left:18px;text-align:left;color:var(--muted)}
+.lg-foot{display:flex;justify-content:center;gap:18px;font-size:12px;color:var(--dim)}
+.lg-foot a:hover{color:var(--text)}
+
+.lg-art{position:sticky;top:14px;height:calc(100vh - 28px);min-height:420px;overflow:hidden;border-radius:18px;border:1px solid rgb(var(--fg-rgb) / .07);
+  background:radial-gradient(900px 480px at 75% 25%,rgb(111 156 255 / .22),transparent 70%),linear-gradient(180deg,#070b17 0%,#0d1834 55%,#13234a 100%)}
+.lg-sky{position:absolute;inset:0}
+.lg-sky .scene{position:absolute;left:0;bottom:0;width:100%;height:64%;-webkit-mask-image:linear-gradient(180deg,transparent,#000 28%);mask-image:linear-gradient(180deg,transparent,#000 28%)}
+.lg-art::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgb(5 5 7 / .45),transparent 30%);pointer-events:none}
+.lg-badge{position:absolute;top:18px;left:18px;z-index:1;display:inline-flex;align-items:center;gap:8px;padding:6px 12px 6px 10px;border-radius:999px;font-size:12.5px;color:#dbe3f6;background:rgb(9 9 11 / .55);border:1px solid rgb(255 255 255 / .1);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.lg-badge .ic{width:13px;height:13px;color:var(--g)}
+.lg-quote{position:absolute;right:26px;bottom:22px;z-index:1;font-family:var(--pixel);font-size:13px;letter-spacing:.06em;color:rgb(255 255 255 / .55)}
+
+/* Animations du paysage (étoiles, lune, brume) */
+.scene .twinkle{animation:twinkle 4s ease-in-out infinite alternate}
+.scene .fog{animation:drift 28s ease-in-out infinite alternate}
+.scene .fog1{animation-duration:36s;animation-delay:-8s}
+.scene .fog2{animation-duration:22s;animation-delay:-4s}
+.scene .moon{animation:moon-float 9s ease-in-out infinite}
+.scene .moon-glow{transform-box:fill-box;transform-origin:center;animation:moon-glow 6s ease-in-out infinite alternate}
+.puff{animation:puff 200s linear infinite}
+.puff.p0{animation-duration:170s;animation-delay:-20s}
+.puff.p1{animation-duration:260s;animation-delay:-140s}
+.puff.p2{animation-duration:210s;animation-delay:-70s}
+.puff.p3{animation-duration:300s;animation-delay:-250s}
+.puff.p4{animation-duration:190s;animation-delay:-110s}
+.puff.p5{animation-duration:240s;animation-delay:-30s}
+.puff.p6{animation-duration:280s;animation-delay:-190s}
+.puff.p7{animation-duration:160s;animation-delay:-90s}
+@keyframes twinkle{from{opacity:.25}to{opacity:1}}
+@keyframes drift{from{transform:translateX(-90px)}to{transform:translateX(90px)}}
+@keyframes moon-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+@keyframes moon-glow{from{opacity:.6;transform:scale(.9)}to{opacity:1;transform:scale(1.1)}}
+@keyframes puff{from{transform:translateX(-2000px)}to{transform:translateX(2000px)}}
+
+/* ── Boutons ── */
+.lg-form{display:flex;flex-direction:column;gap:10px;width:100%}
+form{margin:0}
+.bouton{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--solid);
+  background:var(--solid);color:var(--on-solid);font:inherit;font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background .15s,border-color .15s,transform .1s}
+.bouton:hover{background:#fff}
+.bouton:active{transform:translateY(1px)}
+.bouton:focus-visible,.rond:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.bouton .ic{width:16px;height:16px;transition:transform .15s}
+.bouton:hover>.ic:last-child:not(:first-child){transform:translateX(3px)}
+.bouton.discord,.bouton.secondaire{background:var(--champ);border-color:rgb(var(--fg-rgb) / .1);color:var(--text);font-weight:500}
+.bouton.discord:hover,.bouton.secondaire:hover{background:var(--champ-2);border-color:rgb(var(--fg-rgb) / .18)}
+.bouton.discord .ic{color:#8c95ff}
+.bouton.petit{width:auto;height:36px;padding:0 14px;font-size:13px}
+.bouton.danger{background:var(--bad);border-color:var(--bad);color:#120505}
+.bouton.danger:hover{background:#fca5a5}
+.rond{display:grid;place-items:center;width:38px;height:38px;border-radius:10px;border:1px solid rgb(var(--fg-rgb) / .08);background:#0d0d10;color:var(--muted);cursor:pointer;transition:color .15s,background .15s}
+.rond:hover{color:var(--text);background:var(--champ-2)}
+
+.lg-note{display:flex;gap:8px;align-items:flex-start;margin-top:18px;font-size:12.5px;color:var(--dim);text-align:left}
+.lg-note .ic{width:13px;height:13px;margin-top:3px}
+.lg-social{display:flex;justify-content:center;gap:8px;margin-top:22px}
+.lg-social a{display:grid;place-items:center;width:38px;height:38px;border-radius:10px;border:1px solid rgb(var(--fg-rgb) / .08);background:#0d0d10;color:var(--muted);transition:color .15s,background .15s}
+.lg-social a:hover{color:var(--text);background:var(--champ-2)}
+
+/* ── Messages ── */
+.flash{display:flex;align-items:flex-start;gap:9px;width:100%;margin-bottom:14px;padding:10px 12px;border-radius:10px;font-size:13px;text-align:left;border:1px solid}
+.large .flash{margin:0}
+.flash .ic{width:15px;height:15px;margin-top:2px}
+.flash.ok{color:var(--ok);background:rgb(143 224 189 / .06);border-color:rgb(143 224 189 / .2)}
+.flash.err{color:var(--bad);background:rgb(248 113 113 / .06);border-color:rgb(248 113 113 / .22)}
+.flash+.bouton{margin-top:4px}
+.discret{color:var(--dim)}
+.petit{font-size:12.5px}
+.lg-main>p.discret a{color:var(--text);text-decoration:underline;text-underline-offset:3px}
+.erreur{color:var(--bad)}
+.succes{color:var(--ok)}
+
+/* ── Formulaires ── */
+.ligne{display:flex;gap:8px;align-items:center}
+.lg-main>.ligne{width:100%}
+.lg-main>.ligne form{flex:1}
+input[type=text]{flex:1;min-width:0;height:36px;padding:0 12px;border-radius:10px;border:1px solid rgb(var(--fg-rgb) / .1);background:var(--champ);color:var(--text);font:inherit;font-size:13.5px;transition:border-color .15s,box-shadow .15s}
+input[type=text]::placeholder{color:var(--dim)}
+input[type=text]:focus{outline:0;border-color:rgb(184 204 244 / .5);box-shadow:0 0 0 3px rgb(184 204 244 / .12)}
+
+/* ── Page du compte ── */
+.cpt-tete{display:flex;align-items:center;gap:14px;margin-bottom:6px}
+.cpt-tete img{image-rendering:pixelated;filter:drop-shadow(0 4px 16px rgb(142 170 240 / .35))}
+.cpt-tete div{flex:1;min-width:0}
+.cpt-tete h1{font-size:22px;font-weight:600;letter-spacing:-.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cpt-tete p{font-size:12.5px;color:var(--dim)}
+.carte{padding:18px 20px;border-radius:14px;border:1px solid var(--line);background:rgb(17 17 20 / .6)}
+.carte h2{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;font-size:11.5px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
+.carte h2 .compte{font-family:var(--mono);letter-spacing:0;font-weight:400}
+.carte .texte{margin-bottom:12px;font-size:13px;color:var(--muted)}
+.carte .ligne .texte{flex:1;margin:0}
+.liste{list-style:none;margin:0 0 12px;padding:0}
+.liste li{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:48px;padding:6px 0;border-top:1px solid var(--line)}
+.liste li:first-child{border-top:0}
+.liste:last-child{margin-bottom:0}
+.liste .nom{display:flex;align-items:center;gap:9px;font-weight:500;min-width:0}
+.logo{display:grid;place-items:center;width:28px;height:28px;border-radius:8px;background:var(--champ-2);border:1px solid var(--line)}
+.logo.discord .ic{color:#8c95ff}
+.badge{font-family:var(--mono);font-size:10.5px;font-weight:500;padding:1px 7px;border-radius:6px;border:1px solid rgb(var(--fg-rgb) / .15);color:var(--dim)}
+.badge.ok{color:var(--ok);border-color:rgb(143 224 189 / .3)}
+details{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+summary{cursor:pointer;width:max-content;font-size:13px;color:var(--bad)}
+details[open] summary{margin-bottom:10px}
+
+/* ── Petits écrans : le paysage en bandeau au-dessus ── */
+@media (max-width:900px){
+  .lg,.large .lg{grid-template-columns:minmax(0,1fr);padding:10px}
+  .lg-art{order:-1;position:relative;top:0;height:200px;min-height:0}
+  .lg-side{min-height:0;padding:22px 8px 18px;gap:24px}
+  .large .lg-main{margin-top:0}
+  .lg-quote{display:none}
 }
-main {
-  width: 100%; max-width: 440px; background: var(--carte); border: 1px solid var(--bord);
-  border-radius: 20px; padding: 28px;
+@media (max-width:460px){
+  .carte .ligne{flex-wrap:wrap}
 }
-.marque { font-weight: 600; letter-spacing: .02em; color: var(--discret); margin-bottom: 18px; }
-.logo { color: var(--texte); }
-h1 { font-size: 24px; margin: 0 0 8px; }
-h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .06em; color: var(--discret); margin: 0 0 10px; }
-section { border-top: 1px solid var(--bord); padding-top: 18px; margin-top: 18px; }
-p { margin: 0 0 14px; }
-a { color: var(--texte); }
-code { font-size: 12px; color: var(--discret); }
-.discret { color: var(--discret); }
-.petit { font-size: 13px; }
-.succes { color: var(--ok); }
-.erreur { color: var(--erreur); }
-form { margin: 0 0 10px; }
-.ligne { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.ligne form { margin: 0; }
-input[type=text] {
-  flex: 1; min-width: 0; background: #000; color: var(--texte); border: 1px solid var(--bord);
-  border-radius: 999px; padding: 9px 14px; font: inherit;
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
 }
-input[type=text]:focus { outline: 2px solid #fff; outline-offset: 1px; }
-.bouton {
-  display: inline-block; width: 100%; border: 0; border-radius: 999px; padding: 11px 18px;
-  background: #fff; color: #000; font: inherit; font-weight: 600; cursor: pointer;
-  text-align: center; text-decoration: none;
-}
-.ligne .bouton, .liste .bouton { width: auto; }
-.bouton.petit { padding: 7px 14px; font-size: 13px; }
-.bouton.secondaire { background: transparent; color: var(--texte); border: 1px solid var(--bord); }
-.bouton.danger { background: var(--erreur); color: #000; }
-.bouton.discord { background: #5865f2; color: #fff; }
-.bouton:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-.liste { list-style: none; padding: 0; margin: 0 0 10px; }
-.liste li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; }
-.liste form { margin: 0; }
-.badge { font-size: 11px; border: 1px solid var(--bord); border-radius: 999px; padding: 1px 8px; color: var(--discret); }
-.badge.ok { color: var(--ok); }
-details { margin-top: 12px; }
-summary { cursor: pointer; color: var(--erreur); font-size: 13px; margin-bottom: 8px; }
-footer { margin-top: 20px; font-size: 12px; color: var(--discret); }
-footer a { color: var(--discret); }
