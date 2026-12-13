@@ -111,6 +111,8 @@ pub struct Cosmetique {
     pub debloque: bool,
     pub equipe: bool,
     pub desactive: bool,
+    /// Couleur choisie (ailes), sinon vide
+    pub teinte: String,
 }
 
 /// Les cosmétiques Mistly du compte Minecraft `pseudo` de ce Mist ID. `None` : mistly.cc
@@ -142,6 +144,7 @@ pub async fn cosmetiques(etat: &Etat, c: &Compte, pseudo: &str) -> Option<Vec<Co
                     debloque: debloques.contains(id),
                     equipe: equipes.contains(id) && debloques.contains(id) && !desactives.contains(id),
                     desactive: desactives.contains(id),
+                    teinte: if x["place"] == "wings" { texte(&tenue["wingsTint"], 16) } else { String::new() },
                 })
             })
             .collect(),
@@ -217,30 +220,55 @@ fn boites(fin: bool, ancien: bool) -> Vec<Boite> {
     v
 }
 
-/// Pose assise : les jambes à l'horizontale vers l'avant (pivot aux hanches), les bras un peu en
-/// avant (pivot aux épaules). Rend le pivot (x, y, z) et l'angle autour de l'axe X.
-fn pose_assise(nom: &str, centre: (f32, f32, f32)) -> Option<((f32, f32, f32), f32)> {
+/// Pivot, angle autour de x, angle autour de z, balancement (de, à) des jambes.
+type Pose = (Vec3, f32, f32, Option<(f32, f32)>);
+
+/// Pose assise au bord du nuage (dessinée dans Blockbench) : les jambes pendent dans le vide et
+/// se balancent (pivot aux hanches), les bras tombent un peu en arrière et écartés, les mains
+/// posées sur le nuage (pivot aux épaules). Rend le pivot (x, y, z), l'angle autour de x et
+/// celui autour de z, et pour une jambe son balancement (angles autour de x, de-à).
+fn pose_assise(nom: &str, centre: Vec3) -> Option<Pose> {
     let (x, _, z) = centre;
+    let droite = x < 0.0;
     if nom.starts_with("jambe") || nom.starts_with("pantalon") {
-        Some(((x, 20.0, z), 90.0))
+        let balance = if droite { (8.0, 26.0) } else { (24.0, 6.0) };
+        Some(((x, 20.0, z), balance.0, 0.0, Some(balance)))
     } else if nom.starts_with("bras") || nom.starts_with("manche") {
-        Some(((x, 8.0, z), 24.0))
+        Some(((x, 10.0, z), -6.0, if droite { 4.0 } else { -4.0 }, None))
     } else {
         None
     }
 }
 
-/// Le nuage sous le joueur assis : des boîtes de couleur (centre, taille), en pixels du skin.
+/// Le nuage, cube par cube, tel que dessiné dans Blockbench (de, à), en pixels de Blockbench :
+/// y vers le haut, les pieds debout à 0, l'avant vers -z. Le joueur est assis sur son bord avant.
 type Vec3 = (f32, f32, f32);
-const NUAGE: [(Vec3, Vec3); 7] = [
-    ((0.0, 27.0, 3.0), (26.0, 6.0, 18.0)),
-    ((-11.0, 22.5, 2.0), (6.0, 3.0, 10.0)),
-    ((11.0, 23.0, 5.0), (6.0, 2.0, 8.0)),
-    ((0.0, 23.0, -5.0), (12.0, 2.0, 4.0)),
-    ((-15.0, 27.5, 4.0), (4.0, 4.0, 10.0)),
-    ((14.0, 28.0, 1.0), (4.0, 3.0, 8.0)),
-    ((2.0, 30.5, 6.0), (16.0, 2.0, 10.0)),
+const NUAGE: [(Vec3, Vec3); 15] = [
+    ((-10.0, 10.0, -2.6), (10.0, 13.0, 4.0)),
+    ((-14.0, 4.0, 2.2), (14.0, 12.0, 16.0)),
+    ((-17.0, 6.0, 4.0), (-13.0, 11.0, 14.0)),
+    ((13.0, 5.0, 3.0), (17.0, 10.0, 12.0)),
+    ((-12.0, 12.0, 6.0), (-5.0, 15.0, 13.0)),
+    ((6.0, 12.0, 8.0), (12.0, 14.0, 14.0)),
+    ((-4.0, 12.0, 10.0), (5.0, 16.0, 16.0)),
+    ((-9.0, 2.0, 5.0), (8.0, 4.0, 13.0)),
+    ((-16.0, 7.0, 0.5), (-8.0, 12.0, 2.2)),
+    ((8.0, 6.0, 0.5), (15.0, 11.5, 2.2)),
+    ((-6.0, 5.0, 1.0), (7.0, 9.0, 2.2)),
+    ((-13.0, 2.5, 3.0), (-3.0, 4.0, 12.0)),
+    ((-15.0, 11.0, 5.0), (-11.0, 13.0, 12.0)),
+    ((-11.0, 5.0, 16.0), (10.0, 11.0, 19.0)),
+    ((-9.0, 14.0, 12.0), (-2.0, 17.0, 17.0)),
 ];
+
+/// Un cube de Blockbench en centre et taille, en pixels du skin (y vers le bas, la tête en haut à
+/// 0, l'avant vers +z).
+fn cube_du_nuage((de, a): (Vec3, Vec3)) -> (Vec3, Vec3) {
+    (
+        (-(de.0 + a.0) / 2.0, 32.0 - (de.1 + a.1) / 2.0, -(de.2 + a.2) / 2.0),
+        (a.0 - de.0, a.1 - de.1, a.2 - de.2),
+    )
+}
 
 /// Les variantes du modèle : classique ou bras fins, format actuel ou ancien.
 const VARIANTES: [(&str, bool, bool); 4] = [("c", false, false), ("f", true, false), ("ca", false, true), ("fa", true, true)];
@@ -265,23 +293,36 @@ pub fn css() -> String {
                 t.push_str(" scaleX(-1)");
             }
             let _ = write!(s, ".j-{var} .m-{}{{transform:{t}}}", b.nom);
-            if let Some(((px, py, pz), angle)) = pose_assise(b.nom, b.centre) {
-                let mut a = format!(
-                    "translate3d({}px,{}px,{}px) rotateX({angle}deg) translate3d({}px,{}px,{}px)",
-                    px * S,
-                    (py - 16.0) * S,
-                    pz * S,
-                    (x - px) * S,
-                    (y - py) * S,
-                    (z - pz) * S
-                );
-                if b.dessus {
-                    let _ = write!(a, " scale3d({},{},{})", (l + 1.0) / l, (h + 1.0) / h, (p + 1.0) / p);
+            if let Some(((px, py, pz), rx, rz, balance)) = pose_assise(b.nom, b.centre) {
+                let pose = |rx: f32| {
+                    let mut a = format!(
+                        "translate3d({}px,{}px,{}px) rotateX({rx}deg) rotateZ({rz}deg) translate3d({}px,{}px,{}px)",
+                        px * S,
+                        (py - 16.0) * S,
+                        pz * S,
+                        (x - px) * S,
+                        (y - py) * S,
+                        (z - pz) * S
+                    );
+                    if b.dessus {
+                        let _ = write!(a, " scale3d({},{},{})", (l + 1.0) / l, (h + 1.0) / h, (p + 1.0) / p);
+                    }
+                    if b.miroir {
+                        a.push_str(" scaleX(-1)");
+                    }
+                    a
+                };
+                let _ = write!(s, ".assis.j-{var} .m-{}{{transform:{}}}", b.nom, pose(rx));
+                // les jambes qui pendent se balancent, l'une après l'autre
+                if let Some((de, a)) = balance {
+                    let _ = write!(
+                        s,
+                        "@keyframes bal-{var}-{n}{{from{{transform:{}}}to{{transform:{}}}}}.assis.j-{var} .m-{n}{{animation:bal-{var}-{n} 2.6s ease-in-out infinite alternate}}",
+                        pose(de),
+                        pose(a),
+                        n = b.nom
+                    );
                 }
-                if b.miroir {
-                    a.push_str(" scaleX(-1)");
-                }
-                let _ = write!(s, ".assis.j-{var} .m-{}{{transform:{a}}}", b.nom);
             }
             for (face, (fu, fv), (fl, fh), tr) in faces(&b) {
                 let _ = write!(
@@ -298,7 +339,7 @@ pub fn css() -> String {
             }
         }
     }
-    for (i, ((x, y, z), (l, h, p))) in NUAGE.iter().enumerate() {
+    for (i, ((x, y, z), (l, h, p))) in NUAGE.iter().map(|c| cube_du_nuage(*c)).enumerate() {
         let _ = write!(s, ".nb-{i}{{transform:translate3d({}px,{}px,{}px)}}", x * S, (y - 16.0) * S, z * S);
         let faces = [
             ("dessus", l, p, format!("rotateX(90deg) translateZ({}px)", h / 2.0 * S)),
@@ -336,7 +377,8 @@ fn nuage() -> Markup {
 }
 
 /// Le joueur en 3D, habillé de `skin` (adresse servie par Mistly ID).
-pub fn joueur(url: &str, s: &Skin) -> Markup {
+/// `portes` : les cosmétiques qu'il porte (`tenue::porte`).
+pub fn joueur(url: &str, s: &Skin, portes: &[Markup]) -> Markup {
     let var = variante(s.fin, s.ancien);
     let liste = boites(s.fin, s.ancien);
     html! {
@@ -350,6 +392,7 @@ pub fn joueur(url: &str, s: &Skin) -> Markup {
                         }
                     }
                 }
+                @for c in portes { (c) }
                 (nuage())
             }
         }
@@ -385,8 +428,9 @@ mod tests {
         assert!(css.contains(".j-f .m-bras-d{transform:translate3d(-55px"));
         assert!(css.contains(".j-c .m-tete .f-avant img{left:-80px;top:-80px}"));
         assert!(!css.contains("NaN"));
-        // assis : les jambes pivotent aux hanches, à l'horizontale
-        assert!(css.contains(".assis.j-c .m-jambe-d{transform:translate3d(-20px,40px,0px) rotateX(90deg) translate3d(0px,60px,0px)}"));
+        // assis : les jambes pendent depuis les hanches et se balancent
+        assert!(css.contains(".assis.j-c .m-jambe-d{transform:translate3d(-20px,40px,0px) rotateX(8deg) rotateZ(0deg) translate3d(0px,60px,0px)}"));
+        assert!(css.contains("@keyframes bal-c-jambe-g{"));
         assert!(css.contains(".nb-0 .nf-dessus{"));
     }
 }
