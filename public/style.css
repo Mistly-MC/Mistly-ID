@@ -1,0 +1,62 @@
+/* Mistly ID : noir, Geist si installée, boutons blancs en pilule */
+:root {
+  color-scheme: dark;
+  --fond: #000;
+  --carte: #0b0b0c;
+  --bord: #1f1f22;
+  --texte: #f4f4f5;
+  --discret: #8b8b93;
+  --ok: #4ade80;
+  --erreur: #f87171;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--fond); color: var(--texte); }
+body {
+  font: 15px/1.5 Geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  min-height: 100vh; display: flex; flex-direction: column; align-items: center;
+  padding: 48px 16px 24px;
+}
+main {
+  width: 100%; max-width: 440px; background: var(--carte); border: 1px solid var(--bord);
+  border-radius: 20px; padding: 28px;
+}
+.marque { font-weight: 600; letter-spacing: .02em; color: var(--discret); margin-bottom: 18px; }
+.logo { color: var(--texte); }
+h1 { font-size: 24px; margin: 0 0 8px; }
+h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .06em; color: var(--discret); margin: 0 0 10px; }
+section { border-top: 1px solid var(--bord); padding-top: 18px; margin-top: 18px; }
+p { margin: 0 0 14px; }
+a { color: var(--texte); }
+code { font-size: 12px; color: var(--discret); }
+.discret { color: var(--discret); }
+.petit { font-size: 13px; }
+.succes { color: var(--ok); }
+.erreur { color: var(--erreur); }
+form { margin: 0 0 10px; }
+.ligne { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ligne form { margin: 0; }
+input[type=text] {
+  flex: 1; min-width: 0; background: #000; color: var(--texte); border: 1px solid var(--bord);
+  border-radius: 999px; padding: 9px 14px; font: inherit;
+}
+input[type=text]:focus { outline: 2px solid #fff; outline-offset: 1px; }
+.bouton {
+  display: inline-block; width: 100%; border: 0; border-radius: 999px; padding: 11px 18px;
+  background: #fff; color: #000; font: inherit; font-weight: 600; cursor: pointer;
+  text-align: center; text-decoration: none;
+}
+.ligne .bouton, .liste .bouton { width: auto; }
+.bouton.petit { padding: 7px 14px; font-size: 13px; }
+.bouton.secondaire { background: transparent; color: var(--texte); border: 1px solid var(--bord); }
+.bouton.danger { background: var(--erreur); color: #000; }
+.bouton.discord { background: #5865f2; color: #fff; }
+.bouton:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.liste { list-style: none; padding: 0; margin: 0 0 10px; }
+.liste li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; }
+.liste form { margin: 0; }
+.badge { font-size: 11px; border: 1px solid var(--bord); border-radius: 999px; padding: 1px 8px; color: var(--discret); }
+.badge.ok { color: var(--ok); }
+details { margin-top: 12px; }
+summary { cursor: pointer; color: var(--erreur); font-size: 13px; margin-bottom: 8px; }
+footer { margin-top: 20px; font-size: 12px; color: var(--discret); }
+footer a { color: var(--discret); }

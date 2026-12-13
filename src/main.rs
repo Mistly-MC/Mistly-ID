@@ -1,0 +1,204 @@
+//  ███╗   ███╗██╗███████╗████████╗██╗     ██╗   ██╗
+//  ████╗ ████║██║██╔════╝╚══██╔══╝██║     ╚██╗ ██╔╝
+//  ██╔████╔██║██║███████╗   ██║   ██║      ╚████╔╝
+//  ██║╚██╔╝██║██║╚════██║   ██║   ██║       ╚██╔╝
+//  ██║ ╚═╝ ██║██║███████║   ██║   ███████╗   ██║
+//  ╚═╝     ╚═╝╚═╝╚══════╝   ╚═╝   ╚══════╝   ╚═╝
+//
+//  Mistly ID · https://id.mistly.cc
+//  Code : https://github.com/Mistly-MC/Mistly-ID
+//  Discord : https://discord.mistly.cc
+//  Contact : hi@mistly.cc
+//  Misty License 1.0 : free to use, modify and share, not to sell (LICENSE.txt)
+//
+//! Mistly ID (`id.mistly.cc`) : le compte Mistly, pour se connecter avec Google ou Discord aux
+//! services Mistly (launcher, réseau, site). Service à part du site : ses secrets, ses données et
+//! son conteneur ne sont pas ceux de mistly.cc. Voir `README.md` pour les variables
+//! d'environnement et `SECURITY.md` pour les protections.
+
+mod admin;
+mod cle;
+mod config;
+mod debit;
+mod fournisseurs;
+mod oauth;
+mod outils;
+mod pages;
+mod stockage;
+
+use axum::Router;
+use axum::extract::{DefaultBodyLimit, Request};
+use axum::http::{HeaderValue, header};
+use axum::middleware::Next;
+use axum::response::Response;
+use axum::routing::{get, post};
+use std::sync::Arc;
+use std::time::Duration;
+
+pub struct Etat {
+    pub config: config::Config,
+    pub stockage: stockage::Stockage,
+    pub cle: cle::Cle,
+    pub http: reqwest::Client,
+    pub debit: debit::Debit,
+}
+
+/// En-têtes de sécurité de toutes les réponses.
+async fn securite(req: Request, next: Next) -> Response {
+    let style = req.uri().path() == "/style.css";
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    let mut mettre = |nom: &'static str, valeur: &'static str| {
+        h.insert(nom, HeaderValue::from_static(valeur));
+    };
+    // aucun script, aucune image ou police d'ailleurs ; les formulaires ne vont que chez nous,
+    // chez Google et Discord (connexion) et vers le launcher (127.0.0.1, après l'autorisation)
+    mettre(
+        "content-security-policy",
+        "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self' https://accounts.google.com https://discord.com http://127.0.0.1:*; \
+         frame-ancestors 'none'; base-uri 'none'",
+    );
+    mettre("strict-transport-security", "max-age=63072000; includeSubDomains");
+    mettre("x-content-type-options", "nosniff");
+    mettre("x-frame-options", "DENY");
+    // les codes et états des adresses ne partent jamais dans un Referer
+    mettre("referrer-policy", "no-referrer");
+    mettre("cross-origin-opener-policy", "same-origin");
+    mettre("cross-origin-resource-policy", "same-origin");
+    mettre("permissions-policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()");
+    if style {
+        mettre("cache-control", "public, max-age=86400");
+    } else {
+        // rien d'un compte ne reste dans un cache
+        mettre("cache-control", "no-store");
+        mettre("pragma", "no-cache");
+    }
+    h.remove(header::SERVER);
+    res
+}
+
+pub fn http() -> reqwest::Client {
+    static TLS: std::sync::Once = std::sync::Once::new();
+    TLS.call_once(|| {
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+    reqwest::Client::builder()
+        .user_agent("Mistly-ID/1.0 (+https://id.mistly.cc)")
+        // pas de redirection suivie : Google, Discord et Mojang répondent directement
+        .redirect(reqwest::redirect::Policy::none())
+        .https_only(true)
+        .connect_timeout(Duration::from_secs(5))
+        .build()
+        .expect("client HTTP")
+}
+
+pub fn routes(etat: Arc<Etat>) -> Router {
+    Router::new()
+        .route("/", get(pages::accueil))
+        .route("/style.css", get(pages::style))
+        .route("/login/{fournisseur}", post(pages::commencer))
+        .route("/login/{fournisseur}/callback", get(pages::rappel))
+        .route("/logout", post(pages::deconnexion))
+        .route("/account/name", post(pages::renommer))
+        .route("/account/minecraft/add", post(pages::ajouter_pseudo))
+        .route("/account/minecraft/remove", post(pages::retirer_pseudo))
+        .route("/account/link/{fournisseur}", post(pages::lier))
+        .route("/account/unlink/{fournisseur}", post(pages::delier))
+        .route("/account/signout-everywhere", post(pages::partout))
+        .route("/account/delete", post(pages::supprimer))
+        .route("/account/export", get(pages::exporter))
+        .route("/oauth/authorize", get(oauth::autoriser))
+        .route("/oauth/continue", get(oauth::continuer))
+        .route("/oauth/decision", post(oauth::decision))
+        .route("/oauth/token", post(oauth::jeton))
+        .route("/oauth/revoke", post(oauth::revoquer))
+        .route("/api/me", get(oauth::moi))
+        .route("/api/minecraft", post(oauth::lier_pseudo))
+        .route("/.well-known/jwks.json", get(oauth::jwks))
+        .route("/.well-known/oauth-authorization-server", get(oauth::metadonnees))
+        .route("/admin/api/account", get(admin::compte))
+        .route("/admin/api/ban", post(admin::bannir))
+        .route("/admin/api/unban", post(admin::debannir))
+        .route("/admin/api/stats", get(admin::stats))
+        .route("/health", get(|| async { "ok" }))
+        .fallback(pages::introuvable)
+        .layer(DefaultBodyLimit::max(16 * 1024))
+        .layer(axum::middleware::from_fn(securite))
+        .layer(tower_http::timeout::TimeoutLayer::with_status_code(axum::http::StatusCode::REQUEST_TIMEOUT, Duration::from_secs(30)))
+        .with_state(etat)
+}
+
+/// Ctrl+C, ou SIGTERM (arrêt du conteneur).
+async fn arret() {
+    #[cfg(unix)]
+    {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+#[cfg(test)]
+mod tests;
+
+#[tokio::main]
+async fn main() {
+    if std::env::args().any(|a| a == "--generate-key") {
+        let graine = cle::Cle::nouvelle_graine();
+        let c = cle::Cle::depuis_graine(&graine).expect("clé");
+        println!("MISTID_SIGNING_KEY={graine}");
+        println!("MISTID_PUBLIC_KEY={}  (pour mistly.cc)", c.publique());
+        return;
+    }
+    let config = match config::Config::depuis_env() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Mistly ID : {e}");
+            std::process::exit(1);
+        }
+    };
+    let cle = match std::env::var("MISTID_SIGNING_KEY").ok().and_then(|k| cle::Cle::depuis_graine(&k)) {
+        Some(c) => c,
+        None if config.dev => {
+            eprintln!("Mistly ID : clé de signature temporaire (MISTID_DEV=1)");
+            cle::Cle::depuis_graine(&cle::Cle::nouvelle_graine()).expect("clé")
+        }
+        None => {
+            eprintln!("Mistly ID : MISTID_SIGNING_KEY manquante ou invalide (mistly-id --generate-key en donne une)");
+            std::process::exit(1);
+        }
+    };
+    // la clé est lue : elle ne reste pas dans l'environnement du processus
+    // SAFETY : un seul fil d'exécution pour l'instant (avant le serveur et les tâches)
+    unsafe {
+        std::env::remove_var("MISTID_SIGNING_KEY");
+    }
+    if config.google.is_none() && config.discord.is_none() {
+        eprintln!("Mistly ID : ni Google ni Discord configuré, personne ne pourra se connecter");
+    }
+    let port = config.port;
+    let etat = Arc::new(Etat { stockage: stockage::Stockage::ouvrir(config.dossier.clone()), config, cle, http: http(), debit: debit::Debit::default() });
+    println!("Mistly ID : clé publique {} (kid {}), {} comptes", etat.cle.publique(), etat.cle.kid, etat.stockage.nombre());
+
+    let menage = etat.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(600)).await;
+            menage.stockage.menage();
+            menage.debit.menage();
+        }
+    });
+
+    let app = routes(etat);
+    let ecoute = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.expect("port");
+    println!("Mistly ID sur le port {port}");
+    axum::serve(ecoute, app)
+        .with_graceful_shutdown(arret())
+        .await
+        .expect("serveur");
+}

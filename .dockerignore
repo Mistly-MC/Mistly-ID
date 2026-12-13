@@ -1,0 +1,8 @@
+target
+data
+.git
+.github
+.env
+README.md
+SECURITY.md
+CLAUDE.md

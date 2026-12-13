@@ -1,0 +1,16 @@
+# Mistly ID
+
+Le compte Mistly (`id.mistly.cc`) : connexion Google / Discord, OAuth 2.0 pour le launcher, comptes Minecraft hors ligne rattachés. Rust (axum, maud). Repo : Mistly-MC/Mistly-ID. Lis `README.md` et `SECURITY.md`.
+
+- **Service à part de mistly.cc, et il doit le rester** : pas de code, de secret, de volume ni de conteneur partagés avec Mistly-Web. mistly.cc ne reçoit que la clé publique.
+- Identifiants et commentaires en français, en-tête ASCII Mistly en tête de chaque `.rs`.
+- Avant chaque commit : `cargo clippy --all-targets -- -D warnings` et `cargo test` (dont `src/tests.rs`, le parcours complet du launcher).
+- Règles de sécurité à ne jamais affaiblir (voir `SECURITY.md`) :
+  - ne garder un secret (jeton, code, session) que par son empreinte SHA-256 ;
+  - ne jamais logguer un jeton, un code, un secret ni un identifiant Google ou Discord ;
+  - aucun script dans les pages ; chaque formulaire vérifie `Origin` et son jeton anti-CSRF ;
+  - PKCE S256 obligatoire, adresse de retour exacte, pas de redirection ouverte ;
+  - jeton d'accès : seul `alg: EdDSA` est accepté.
+- Nouvelle application cliente : l'ajouter à `APPLICATIONS` (`src/oauth.rs`), sans secret, avec une règle d'adresse de retour exacte.
+- Changer le format des jetons d'accès (`jeton_acces`) demande de changer aussi leur vérification dans Mistly-Web (`src/mistid.rs`).
+- Branches : seule `main`, PR depuis une branche temporaire (règles communes de l'espace de travail). Toujours demander avant de pousser.

@@ -1,0 +1,51 @@
+# Sécurité de Mistly ID
+
+Une faille se signale en privé à hi@mistly.cc (pas d'issue publique).
+
+## Ce qui est gardé, et comment
+
+| Donnée | Où | Forme |
+|---|---|---|
+| Mist ID, nom affiché, pseudos hors ligne | `comptes.json` | en clair (pas sensibles) |
+| Compte Google / Discord lié | `comptes.json` | identifiant seulement (`sub` Google, id Discord) : **ni email, ni nom réel, ni jeton** |
+| Jetons de rafraîchissement du launcher | `jetons.json` | **empreinte SHA-256** seulement |
+| Comptes bannis | `bannis.json` | empreintes SHA-256 des identifiants Google / Discord |
+| Sessions du site, codes d'autorisation, connexions en cours | mémoire | empreintes SHA-256, perdues au redémarrage |
+
+Une copie des fichiers ou de la mémoire ne donne donc aucun jeton ni aucune session utilisable. Les fichiers sont écrits de façon atomique, avec les droits 600 (dossier 700), par un utilisateur non root dans le conteneur.
+
+La clé privée (`MISTID_SIGNING_KEY`) n'existe que dans Mistly ID ; elle est retirée de l'environnement du processus après lecture. mistly.cc n'a que la clé publique, réglée à la main (jamais téléchargée).
+
+## Connexion chez Google et Discord
+
+- Code d'autorisation + PKCE S256, `state` aléatoire à usage unique (10 min), lié au navigateur par un cookie `__Host-` : un lien piégé ne peut pas connecter quelqu'un à un autre compte.
+- Google : portée `openid` seule ; jeton d'identité reçu directement de Google en TLS ; émetteur, audience, expiration et `nonce` vérifiés.
+- Discord : portée `identify` seule ; jeton Discord révoqué aussitôt.
+- Le client HTTP ne suit aucune redirection et n'utilise que HTTPS.
+
+## Applications (launcher)
+
+- OAuth 2.0 pour applications natives (RFC 8252) : PKCE S256 **obligatoire**, adresse de retour exactement `http://127.0.0.1:<port>/callback`. Une demande invalide s'arrête sur une page d'erreur : jamais de redirection ouverte.
+- Le joueur doit cliquer « Autoriser » (formulaire avec jeton anti-CSRF, page interdite en iframe).
+- Code : 60 s, usage unique, lié au client, à l'adresse de retour et au défi PKCE ; consommé même si l'échange échoue.
+- Jeton d'accès : JWT EdDSA (Ed25519), 15 min, `iss` et `aud` vérifiés ; seul `alg: EdDSA` est accepté.
+- Jeton de rafraîchissement : 60 jours, **rotation à chaque usage** ; un jeton déjà échangé qui revient (vol, copie) révoque toute la connexion. 10 connexions au plus par compte.
+
+## Site
+
+- Aucun script (CSP `default-src 'none'`, `script-src` absent), styles du site seulement, `frame-ancestors 'none'`, `form-action` limité à nous, Google, Discord et 127.0.0.1.
+- Cookies `__Host-` : `Secure`, `HttpOnly`, `SameSite=Lax`, sans `Domain` : aucun autre sous-domaine de mistly.cc ne peut les lire ni les poser.
+- Chaque formulaire : en-tête `Origin` obligatoire et égal à `MISTID_URL`, plus un jeton anti-CSRF propre à la session.
+- Nouvel identifiant de session à chaque connexion (pas de fixation) ; « Déconnecter partout » ; bannissement = sessions fermées et jetons révoqués.
+- `Cache-Control: no-store`, `Referrer-Policy: no-referrer` (les codes ne partent pas dans un Referer), HSTS, `nosniff`, COOP/CORP.
+- Corps de requête limité à 16 Kio, délai de 30 s par requête.
+
+## Abus
+
+- Limites par adresse : pages 60/min, jetons 30/min, **5 créations de compte par heure**, 10 vérifications de pseudo par heure, API d'administration bloquée 1 h après 5 échecs.
+- Pseudos hors ligne : 3 par Mist ID, uniques, et **jamais le pseudo d'un compte premium** (vérifié chez Mojang) : personne ne se fait passer pour un vrai joueur.
+- Un compte banni ne peut pas revenir en supprimant son Mist ID : les empreintes de ses comptes Google et Discord restent bannies.
+
+## Données personnelles
+
+Le joueur peut télécharger ses données (`/account/export`) et supprimer son Mist ID (`/account/delete`) depuis sa page. Les logs ne contiennent ni jeton, ni code, ni identifiant Google ou Discord.

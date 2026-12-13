@@ -1,0 +1,48 @@
+# Mistly ID
+
+Le compte Mistly (`https://id.mistly.cc`) : on se connecte avec **Google** ou **Discord**, et ce compte donne accès aux services Mistly (launcher, réseau Mistly, site). Les comptes Minecraft hors ligne y sont rattachés pour avoir le réseau Mistly sans pouvoir en abuser (un bannissement vise le Mist ID et ses comptes Google ou Discord, pas un pseudo qu'on change en 2 secondes).
+
+Service **à part** de mistly.cc : son propre conteneur, ses propres secrets, son propre volume. Voir [SECURITY.md](SECURITY.md).
+
+## Mettre en ligne (Coolify)
+
+1. **Clé de signature** : `cargo run -- --generate-key` (ou `docker run --rm <image> mistly-id --generate-key`) donne deux lignes :
+   - `MISTID_SIGNING_KEY=…` : secret, seulement dans Mistly ID ;
+   - `MISTID_PUBLIC_KEY=…` : à mettre dans les variables de **mistly.cc** (Mistly-Web).
+2. **Discord** (Developer Portal → l'application → OAuth2) : ajouter la redirection `https://id.mistly.cc/login/discord/callback`. Une application Discord à part de celle du bug tracker est préférable (secrets séparés).
+3. **Google** (Google Cloud Console → APIs & Services → Credentials → OAuth client ID, type « Web application ») : redirection autorisée `https://id.mistly.cc/login/google/callback`. Écran de consentement : portée `openid` seulement.
+4. **DNS** : `id.mistly.cc` vers le serveur (Cloudflare : proxy activé).
+5. **Coolify** : nouvelle application depuis le repo `Mistly-MC/Mistly-ID` (Dockerfile), domaine `https://id.mistly.cc`, port 3100, **Persistent Storage** sur `/app/data` (à sauvegarder), et les variables ci-dessous.
+
+## Variables d'environnement
+
+| Variable | |
+|---|---|
+| `MISTID_SIGNING_KEY` | **Obligatoire.** Graine Ed25519 (base64url, 32 octets). Changer la clé déconnecte tous les launchers sous 15 min (jetons d'accès) et demande de changer `MISTID_PUBLIC_KEY` sur mistly.cc. |
+| `MISTID_URL` | `https://id.mistly.cc` par défaut. Émetteur des jetons et seule origine acceptée pour les formulaires. |
+| `MISTID_DATA_DIR` | `/app/data` dans l'image. |
+| `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Connexion Discord. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Connexion Google. |
+| `MISTID_ADMIN_TOKEN` | Facultatif, 32 caractères ou plus : ouvre l'API d'administration (`src/admin.rs`). |
+| `PORT` | 3100 par défaut. |
+| `MISTID_DEV=1` | En local seulement : `http://`, cookies sans `Secure`, clé temporaire. |
+
+## Administration
+
+```sh
+# un compte, par pseudo hors ligne
+curl -H "Authorization: Bearer $MISTID_ADMIN_TOKEN" "https://id.mistly.cc/admin/api/account?minecraft=Pseudo"
+# bannir
+curl -H "Authorization: Bearer $MISTID_ADMIN_TOKEN" -H "content-type: application/json" \
+     -d '{"minecraft":"Pseudo","reason":"triche"}' https://id.mistly.cc/admin/api/ban
+```
+
+## Développer
+
+```sh
+cargo test
+cargo clippy --all-targets -- -D warnings
+MISTID_DEV=1 MISTID_URL=http://127.0.0.1:3100 DISCORD_CLIENT_ID=… DISCORD_CLIENT_SECRET=… cargo run
+```
+
+Licence : Misty License 1.0 (`LICENSE.txt`).
