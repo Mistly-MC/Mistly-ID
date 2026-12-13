@@ -61,8 +61,9 @@ pub const STYLE: &str = include_str!("../public/style.css");
 /// `style.css` et les règles du joueur en 3D (générées une fois).
 static FEUILLE: LazyLock<String> = LazyLock::new(|| {
     format!(
-        "{STYLE}\n/* joueur en 3D (profil.rs) */\n{}\n",
-        profil::css()
+        "{STYLE}\n/* joueur en 3D (profil.rs) */\n{}\n/* cosmétiques portés (tenue.rs) */\n{}\n",
+        profil::css(),
+        crate::tenue::css()
     )
 });
 
@@ -76,6 +77,9 @@ pub async fn style() -> Response {
 
 /// `GET /assets/{fichier}` : l'icône et les polices, compilées dans le binaire (liste fermée).
 pub async fn ressource(Path(fichier): Path<String>) -> Response {
+    if let Some(png) = crate::tenue::texture(&fichier) {
+        return ([(header::CONTENT_TYPE, "image/png")], png).into_response();
+    }
     let (genre, octets): (&str, &'static [u8]) = match fichier.as_str() {
         "icone.png" => ("image/png", include_bytes!("../public/assets/icone.png")),
         "Geist-latin.woff2" => (
@@ -639,7 +643,7 @@ const THEMES: [(&str, &str); 3] = [
 ];
 
 /// « il y a 5 min », « il y a 2 j »…
-fn il_y_a(fr: bool, quand: u64) -> String {
+pub(crate) fn il_y_a(fr: bool, quand: u64) -> String {
     let s = maintenant().saturating_sub(quand);
     let (n, fr_u, en_u) = match s {
         0..60 => return t(fr, "à l'instant", "just now").to_string(),
@@ -714,7 +718,8 @@ async fn page_compte(
             div.vitrine-joueur {
                 @match (&choisi, &skin) {
                     (Some((p, premium)), Some(sk)) => {
-                        div.scene3d aria-hidden="true" { (profil::joueur(&url_skin(p), sk)) }
+                        @let portes: Vec<maud::Markup> = cosmetiques.iter().flatten().filter(|x| x.equipe).filter_map(|x| crate::tenue::porte(&x.id, &x.teinte)).collect();
+                        div.scene3d aria-hidden="true" { (profil::joueur(&url_skin(p), sk, &portes)) }
                         p.vitrine-nom {
                             (p)
                             @if *premium { span.badge.ok { (t(fr, "premium", "premium")) } } @else { span.badge { (t(fr, "hors ligne", "offline")) } }
@@ -790,6 +795,18 @@ async fn page_compte(
             @for f in Fournisseur::TOUS {
                 @if fournisseurs::actif(&etat.config, f) || c.lien(f).is_some() { (lien_fournisseur(f)) }
             }
+            // mistly.cc : skins, cosmétiques et bug tracker (aucune connexion qui dure à couper)
+            div.rang {
+                span.cle { span.logo { img src="/assets/icone.png" alt="" width="18" height="18"; } "mistly.cc" }
+                span.val {
+                    span.badge.ok { (t(fr, "lié", "linked")) }
+                    span.version {
+                        (t(fr, "cosmétiques", "cosmetics"))
+                        @if c.site_vu > 0 { " · " (t(fr, "bugs ", "bugs ")) (il_y_a(fr, c.site_vu)) }
+                    }
+                }
+                a.lien-action href={ (SITE) "/bugs" } { (t(fr, "Ouvrir", "Open")) }
+            }
             @for app in crate::oauth::APPLICATIONS.iter().filter(|a| a.rafraichir) {
                 @let n = applications.iter().find(|(id, _)| id == app.id).map_or(0, |(_, n)| *n);
                 div.rang {
@@ -827,6 +844,10 @@ async fn page_compte(
                         (true, None) => span.discret { (t(fr, "en attente du launcher", "waiting for the launcher")) },
                         _ => span.discret { (t(fr, "réglages gardés sur ce PC seulement", "settings kept on this PC only")) },
                     }
+                }
+                // le launcher de ce PC (protocole `mistly:`) se synchronise tout de suite
+                @if c.synchro {
+                    a.lien-action href="mistly://sync" title=(t(fr, "Ouvre le Mistly Launcher de ce PC et le synchronise", "Opens the Mistly Launcher on this PC and syncs it")) { (t(fr, "Synchroniser", "Sync now")) }
                 }
                 form method="post" action="/account/sync" {
                     input type="hidden" name="csrf" value=(csrf);
@@ -1581,6 +1602,7 @@ pub async fn exporter(State(etat): State<Arc<Etat>>, entetes: HeaderMap) -> Resp
         "signed_in_launchers": etat.stockage.connexions_actives(&c.id),
         "launcher_telemetry": c.telemetrie,
         "launcher_sync": c.synchro,
+        "mistly_cc_last_sign_in": c.site_vu,
         "launcher": c.launcher.as_ref().map(|l| serde_json::json!({ "version": l.version, "os": l.systeme, "seen": l.vu })),
         "launcher_sync_data": etat.stockage.lire_synchro(&c.id).map(|s| serde_json::json!({ "updated": s.maj, "device": s.appareil, "data": s.donnees })),
     });

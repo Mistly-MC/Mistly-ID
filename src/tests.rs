@@ -40,6 +40,7 @@ fn etat() -> (Arc<Etat>, std::path::PathBuf) {
             secret: "s".into(),
         }),
         admin: Some("x".repeat(40)),
+        admins: Vec::new(),
         dev: false,
     };
     let cle = cle::Cle::depuis_graine(&cle::Cle::nouvelle_graine()).unwrap();
@@ -645,5 +646,44 @@ async fn connexion_du_bug_tracker() {
     let req = Request::builder().uri("/api/me").header(header::AUTHORIZATION, format!("Bearer {acces}")).body(Body::empty()).unwrap();
     assert_eq!(envoyer(&etat, req).await.0, StatusCode::UNAUTHORIZED);
     assert!(etat.stockage.applications(&compte.id).is_empty());
+    let _ = std::fs::remove_dir_all(dossier);
+}
+
+#[tokio::test]
+async fn page_de_l_equipe() {
+    let (mut etat, dossier) = etat();
+    let (chef, _) = etat.stockage.connexion(Fournisseur::Discord, "50", "Chef", true).unwrap();
+    let (joueur, _) = etat.stockage.connexion(Fournisseur::Discord, "51", "Joueur", true).unwrap();
+    Arc::get_mut(&mut etat).unwrap().config.admins = vec![chef.id.clone()];
+    let ouvrir = |id: &str| {
+        let session = etat.stockage.ouvrir_session(id).unwrap();
+        let (_, csrf) = etat.stockage.session(&session).unwrap();
+        (format!("__Host-mistid={session}"), csrf)
+    };
+    // un joueur ne voit pas la page (elle n'existe pas pour lui), ni ne peut bannir
+    let (cookie_j, csrf_j) = ouvrir(&joueur.id);
+    assert_eq!(envoyer(&etat, get("/admin", Some(&cookie_j))).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(envoyer(&etat, get("/admin", None)).await.0, StatusCode::NOT_FOUND);
+    let corps = format!("csrf={csrf_j}&id={}&raison=x", chef.id);
+    let (s, _, _) = envoyer(&etat, post("/admin/ban", &corps, Some(&cookie_j), Some(URL))).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert!(etat.stockage.compte(&chef.id).unwrap().banni.is_none());
+    // l'équipe voit tout le monde, cherche, bannit (formulaire vérifié) et débannit
+    let (cookie, csrf) = ouvrir(&chef.id);
+    let (s, _, html) = envoyer(&etat, get("/admin", Some(&cookie))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(html.contains("Joueur") && html.contains("Chef") && !html.contains("<script"));
+    let (_, _, html) = envoyer(&etat, get("/admin?q=joueur", Some(&cookie))).await;
+    assert!(html.contains(&joueur.id) && !html.contains(&format!("<code>{}</code>", chef.id)));
+    let corps = format!("csrf={csrf}&id={}&raison=spam", joueur.id);
+    let (s, _, _) = envoyer(&etat, post("/admin/ban", &corps, Some(&cookie), Some("https://evil.example"))).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (_, h, _) = envoyer(&etat, post("/admin/ban", &corps, Some(&cookie), Some(URL))).await;
+    assert_eq!(lieu(&h), "/admin?msg=banned");
+    assert!(etat.stockage.compte(&joueur.id).unwrap().banni.is_some());
+    let corps = format!("csrf={csrf}&id={}", joueur.id);
+    let (_, h, _) = envoyer(&etat, post("/admin/unban", &corps, Some(&cookie), Some(URL))).await;
+    assert_eq!(lieu(&h), "/admin?msg=unbanned");
+    assert!(etat.stockage.compte(&joueur.id).unwrap().banni.is_none());
     let _ = std::fs::remove_dir_all(dossier);
 }

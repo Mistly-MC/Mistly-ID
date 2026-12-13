@@ -29,6 +29,7 @@ mod profil;
 mod scene;
 mod stockage;
 mod synchro;
+mod tenue;
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request};
@@ -153,6 +154,9 @@ pub fn routes(etat: Arc<Etat>) -> Router {
         .route("/welcome/skip", post(intro::passer))
         .route("/.well-known/jwks.json", get(oauth::jwks))
         .route("/.well-known/oauth-authorization-server", get(oauth::metadonnees))
+        .route("/admin", get(admin::page))
+        .route("/admin/ban", post(admin::bannir_page))
+        .route("/admin/unban", post(admin::debannir_page))
         .route("/admin/api/account", get(admin::compte))
         .route("/admin/api/ban", post(admin::bannir))
         .route("/admin/api/unban", post(admin::debannir))

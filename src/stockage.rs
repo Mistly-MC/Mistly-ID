@@ -159,6 +159,9 @@ pub struct Compte {
     /// Le dernier Mistly Launcher qui s'est synchronisé : version, système, quand.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launcher: Option<Launcher>,
+    /// Dernière connexion à mistly.cc avec ce Mist ID (bug tracker), 0 : jamais.
+    #[serde(default)]
+    pub site_vu: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -475,6 +478,11 @@ impl Stockage {
         t
     }
 
+    /// mistly.cc vient de connecter ce compte (bug tracker).
+    pub fn noter_site(&self, compte: &str) {
+        let _ = self.modifier_compte(compte, |c| c.site_vu = maintenant());
+    }
+
     /// Le launcher qui vient de se synchroniser (version et système déjà vérifiés).
     pub fn noter_launcher(&self, compte: &str, version: &str, systeme: &str) {
         let _ = self.modifier_compte(compte, |c| {
@@ -560,6 +568,11 @@ impl Stockage {
             .cloned()
     }
 
+    /// Tous les comptes (page de l'équipe).
+    pub fn tous(&self) -> Vec<Compte> {
+        self.donnees.lock().unwrap().comptes.values().cloned().collect()
+    }
+
     pub fn nombre(&self) -> usize {
         self.donnees.lock().unwrap().comptes.len()
     }
@@ -612,6 +625,7 @@ impl Stockage {
             telemetrie: None,
             telemetrie_at: 0,
             launcher: None,
+            site_vu: 0,
         };
         *c.lien_mut(f) = Some(id_externe.to_string());
         d.index_liens.insert(cle, c.id.clone());

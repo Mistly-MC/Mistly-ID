@@ -325,6 +325,7 @@ pub async fn jeton(State(etat): State<Arc<Etat>>, entetes: HeaderMap, Form(f): F
                 return erreur_oauth(StatusCode::BAD_REQUEST, "invalid_grant");
             };
             if !client.rafraichir {
+                etat.stockage.noter_site(&compte.id);
                 // le site : un jeton d'accès seulement, rien qui dure
                 return Json(json!({ "access_token": jeton_acces(&etat, &compte, client.id), "token_type": "Bearer", "expires_in": DUREE_ACCES })).into_response();
             }
