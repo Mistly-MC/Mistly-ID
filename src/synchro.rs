@@ -153,6 +153,40 @@ pub async fn regler(
     })
 }
 
+#[derive(Deserialize)]
+pub struct Jeton {
+    csrf: String,
+}
+
+/// Panel : « Synchroniser ». Le launcher qui attend (`/api/sync/wait`) se synchronise tout de
+/// suite ; la page se recharge jusqu'à ce qu'il ait fini (`/?sync=<date>`).
+pub async fn demander(State(etat): State<Arc<Etat>>, entetes: HeaderMap, Form(f): Form<Jeton>) -> Response {
+    let Some(s) = formulaire_ok(&etat, &entetes, &f.csrf) else {
+        return refuse(francais(&entetes));
+    };
+    if !s.compte.synchro {
+        return redirection("/");
+    }
+    let t = etat.appels.demander(&s.compte.id);
+    redirection(&format!("/?sync={t}"))
+}
+
+/// `GET /api/sync/wait` (launcher) : reste ouverte jusqu'à une demande « Synchroniser » du
+/// joueur, au plus 45 s. `{ "sync": true }` : se synchroniser puis revenir attendre.
+pub async fn attendre(State(etat): State<Arc<Etat>>, entetes: HeaderMap) -> Response {
+    if !etat.debit.compter(Sorte::Jeton, &adresse(&entetes)) {
+        return erreur_oauth(StatusCode::TOO_MANY_REQUESTS, "slow_down");
+    }
+    let Some((c, client)) = porteur(&etat, &entetes) else {
+        return erreur_oauth(StatusCode::UNAUTHORIZED, "invalid_token");
+    };
+    if client != "mistly-launcher" {
+        return erreur_oauth(StatusCode::FORBIDDEN, "insufficient_scope");
+    }
+    let oui = etat.appels.attendre(&c.id, crate::appels::ATTENTE).await;
+    Json(json!({ "sync": oui })).into_response()
+}
+
 /// Panel : statistiques anonymes du launcher (`valeur` = `1` ou `0`).
 pub async fn telemetrie(
     State(etat): State<Arc<Etat>>,

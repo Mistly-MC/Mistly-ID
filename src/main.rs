@@ -28,6 +28,7 @@ mod pages;
 mod profil;
 mod scene;
 mod stockage;
+mod appels;
 mod synchro;
 mod tenue;
 
@@ -47,6 +48,8 @@ pub struct Etat {
     pub http: reqwest::Client,
     pub debit: debit::Debit,
     pub profil: profil::Cache,
+    /// « Synchroniser » : les demandes au launcher (en mémoire)
+    pub appels: appels::Appels,
 }
 
 /// La CSP de toutes les pages : aucun script, aucun style en ligne, aucune image ou police
@@ -141,12 +144,15 @@ pub fn routes(etat: Arc<Etat>) -> Router {
         .route("/oauth/token", post(oauth::jeton))
         .route("/oauth/revoke", post(oauth::revoquer))
         .route("/api/me", get(oauth::moi))
-        .route("/api/minecraft", post(oauth::lier_pseudo))
+        .route("/api/minecraft", post(oauth::lier_pseudo).delete(oauth::delier_pseudo))
         .route("/api/minecraft/premium/challenge", post(oauth::defi_premium))
         .route("/api/minecraft/premium", post(oauth::lier_premium))
         // réglages et profils du launcher : plus que les 16 Kio des autres requêtes
         .route("/api/sync", get(synchro::lire).put(synchro::envoyer).layer(DefaultBodyLimit::max(stockage::MAX_SYNCHRO + 4096)))
         .route("/account/sync", post(synchro::regler))
+        .route("/account/sync-now", post(synchro::demander))
+        .route("/api/sync/wait", get(synchro::attendre))
+        .route("/account/site/signout", post(pages::deconnecter_site))
         .route("/account/cosmetic", post(pages::cosmetique))
         .route("/account/telemetry", post(synchro::telemetrie))
         .route("/account/launcher", post(synchro::launcher))
@@ -222,7 +228,7 @@ async fn main() {
         eprintln!("Mistly ID : ni Google ni Discord configuré, personne ne pourra se connecter");
     }
     let port = config.port;
-    let etat = Arc::new(Etat { stockage: stockage::Stockage::ouvrir(config.dossier.clone()), config, cle, http: http(), debit: debit::Debit::default(), profil: profil::Cache::default() });
+    let etat = Arc::new(Etat { stockage: stockage::Stockage::ouvrir(config.dossier.clone()), config, cle, http: http(), debit: debit::Debit::default(), profil: profil::Cache::default(), appels: Default::default() });
     println!("Mistly ID : clé publique {} (kid {}), {} comptes", etat.cle.publique(), etat.cle.kid, etat.stockage.nombre());
 
     let menage = etat.clone();

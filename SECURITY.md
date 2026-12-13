@@ -26,7 +26,7 @@ La clé privée (`MISTID_SIGNING_KEY`) n'existe que dans Mistly ID ; elle est re
 ## Applications (launcher)
 
 - OAuth 2.0 pour applications natives (RFC 8252) : PKCE S256 **obligatoire**, adresse de retour exactement `http://127.0.0.1:<port>/callback` pour le launcher, exactement `<MISTID_SITE>/bugs/auth/callback` (https) pour mistly.cc (client `mistly-web`, connexion du bug tracker : jeton d'accès seulement, jamais de jeton de rafraîchissement). Une demande invalide s'arrête sur une page d'erreur : jamais de redirection ouverte.
-- L'API (`/api/me`, `/api/minecraft`, `/api/sync`) n'accepte que les jetons d'une application installée (le launcher) : un jeton fait pour mistly.cc n'y lit ni n'y change rien.
+- L'API (`/api/me`, `/api/minecraft` et son `DELETE`, `/api/sync`, `/api/sync/wait`) n'accepte que les jetons d'une application installée (le launcher) : un jeton fait pour mistly.cc n'y lit ni n'y change rien.
 - Le joueur doit cliquer « Autoriser » (formulaire avec jeton anti-CSRF, page interdite en iframe).
 - Code : 60 s, usage unique, lié au client, à l'adresse de retour et au défi PKCE ; consommé même si l'échange échoue.
 - Jeton d'accès : JWT EdDSA (Ed25519), 15 min, `iss` et `aud` vérifiés ; seul `alg: EdDSA` est accepté.
@@ -48,6 +48,9 @@ La clé privée (`MISTID_SIGNING_KEY`) n'existe que dans Mistly ID ; elle est re
 - Limites par adresse : pages 60/min, jetons 30/min, **5 créations de compte par heure**, 10 vérifications de pseudo par heure, API d'administration bloquée 1 h après 5 échecs.
 - Introduction (premier passage) : un seul formulaire (Origin + anti-CSRF), étapes en CSS sans script ; Entrée dans un champ ne l'envoie pas (bouton par défaut désactivé).
 - Synchronisation du launcher (`/api/sync`, jeton d'accès) : activée par le joueur seulement, 40 Kio au plus par compte, un fichier par compte (`synchro/<id>.json`, nom tiré de l'identifiant aléatoire, jamais d'un texte reçu), effacé quand elle est coupée ou le compte supprimé, inclus dans l'export. Le launcher n'y met jamais de jeton ni de mot de passe. Le panel ne peut changer que des réglages listés et vérifiés (langue, thème). La version du launcher (chiffres, lettres, `.`, `-`, `+`, 32 caractères au plus) et son système (Windows ou Linux) sont gardés pour la page du compte.
+- « Synchroniser » (formulaire vérifié) : une demande en mémoire seulement ; le launcher qui attend (`/api/sync/wait`, jeton du launcher, 45 s au plus) se synchronise, et la page se recharge avec `<meta http-equiv="refresh">`, sans script.
+- Déconnecter mistly.cc (formulaire vérifié) : Mist ID appelle `/api/mistid/signout` du site avec un jeton d'accès de ce compte ; le site oublie les sessions du bug tracker ouvertes avant. Rien d'autre ne passe.
+- Page de l'équipe (`/admin`) : seulement pour les Mist ID de `MISTID_ADMINS`, 404 pour les autres ; bannir et débannir par des formulaires vérifiés (origine et jeton anti-CSRF). Aucun identifiant Google ou Discord n'y est montré.
 - Avis de l'introduction : transmis à mistly.cc avec un jeton d'accès Mist ID (`/api/mistid/feedback`), sans autre donnée que la note, le texte et la langue.
 - Noms d'utilisateur (`@nom`) : uniques, `a-z 0-9 _ .`, des noms réservés (admin, mistly, support…), un changement tous les 7 jours.
 - Comptes premium : liés seulement après une preuve Mojang (`hasJoined` sur un défi de 40 caractères hexadécimaux, 2 min, usage unique, lié au Mist ID). Le jeton Minecraft ne quitte jamais le launcher : il ne va que chez Mojang. Un compte premium n'appartient qu'à un Mist ID ; 3 au plus.
