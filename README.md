@@ -25,6 +25,7 @@ Service **à part** de mistly.cc : son propre conteneur, ses propres secrets, so
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Connexion Google. |
 | `MISTID_SITE` | `https://mistly.cc` par défaut. Skins (`/skin`, `/player`) et cosmétiques (`/api/mistid/cosmetics`, avec un jeton d'accès Mist ID) des comptes Minecraft affichés sur le profil, avis donnés dans l'introduction (`/api/mistid/feedback`) et tenue changée depuis le profil (`/api/mistid/outfit`). Le bug tracker de ce site se connecte par Mist ID (client `mistly-web`, retour sur `<MISTID_SITE>/bugs/auth/callback`). |
 | `MISTID_ADMIN_TOKEN` | Facultatif, 32 caractères ou plus : ouvre l'API d'administration (`src/admin.rs`). |
+| `MISTID_ADMINS` | Facultatif : les Mist ID de l'équipe, séparés par des virgules. Eux seuls voient `/admin`, la liste de tous les comptes (recherche, bannir, débannir) ; pour tous les autres, la page n'existe pas (404). |
 | `PORT` | 3100 par défaut. |
 | `MISTID_DEV=1` | En local seulement : `http://`, cookies sans `Secure`, clé temporaire. |
 

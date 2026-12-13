@@ -33,6 +33,8 @@ pub struct Config {
     pub discord: Option<Fournisseur>,
     /// Jeton de l'API d'administration (32 caractères ou plus), sinon pas d'administration.
     pub admin: Option<String>,
+    /// Les Mist ID de l'équipe (`MISTID_ADMINS`, séparés par des virgules) : la page `/admin`.
+    pub admins: Vec<String>,
     /// En local seulement : cookies sans `Secure` (http://localhost).
     pub dev: bool,
 }
@@ -69,6 +71,9 @@ impl Config {
             google: fournisseur("GOOGLE"),
             discord: fournisseur("DISCORD"),
             admin,
+            admins: var("MISTID_ADMINS")
+                .map(|v| v.split(',').map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect())
+                .unwrap_or_default(),
             dev,
         })
     }
