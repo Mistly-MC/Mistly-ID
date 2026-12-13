@@ -122,10 +122,9 @@ input[type=text]:focus{outline:0;border-color:rgb(184 204 244 / .5);box-shadow:0
 
 /* ── Page du compte ── */
 .cpt-tete{display:flex;align-items:center;gap:14px;margin-bottom:6px}
-.cpt-tete img{image-rendering:pixelated;filter:drop-shadow(0 4px 16px rgb(142 170 240 / .35))}
 .cpt-tete div{flex:1;min-width:0}
 .cpt-tete h1{font-size:22px;font-weight:600;letter-spacing:-.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cpt-tete p{font-size:12.5px;color:var(--dim)}
+.cpt-tete p{font-size:13px;color:var(--dim);font-family:var(--mono)}
 .carte{padding:18px 20px;border-radius:14px;border:1px solid var(--line);background:rgb(17 17 20 / .6)}
 .carte h2{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;font-size:11.5px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
 .carte h2 .compte{font-family:var(--mono);letter-spacing:0;font-weight:400}
@@ -140,9 +139,87 @@ input[type=text]:focus{outline:0;border-color:rgb(184 204 244 / .5);box-shadow:0
 .logo.discord .ic{color:#8c95ff}
 .badge{font-family:var(--mono);font-size:10.5px;font-weight:500;padding:1px 7px;border-radius:6px;border:1px solid rgb(var(--fg-rgb) / .15);color:var(--dim)}
 .badge.ok{color:var(--ok);border-color:rgb(143 224 189 / .3)}
-details{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
-summary{cursor:pointer;width:max-content;font-size:13px;color:var(--bad)}
-details[open] summary{margin-bottom:10px}
+
+/* ── Têtes 2D (visage + chapeau du skin) : --t = taille affichée ── */
+.tete{--t:32px;position:relative;display:inline-block;flex:none;width:var(--t);height:var(--t);overflow:hidden;border-radius:7px;background:#1b1b20}
+.tete img{position:absolute;top:calc(var(--t) * -1);width:calc(var(--t) * 8);max-width:none;image-rendering:pixelated;user-select:none}
+.tete .visage{left:calc(var(--t) * -1)}
+.tete .coiffe{left:calc(var(--t) * -5)}
+.cpt-tete .tete{--t:44px;border-radius:10px;box-shadow:0 4px 18px rgb(142 170 240 / .2)}
+.logo-tete{image-rendering:pixelated}
+
+/* ── Lignes du profil (Modifier : <details>, sans script) ── */
+.rang{border-top:1px solid var(--line)}
+.carte h2+.rang{border-top:0}
+.rang,.rang>summary{display:flex;align-items:center;gap:12px;min-height:50px}
+details.rang{display:block}
+.rang>summary{list-style:none;cursor:pointer}
+.rang>summary::-webkit-details-marker{display:none}
+.rang form{flex:none}
+.cle{flex:none;width:160px;display:flex;align-items:center;gap:9px;font-weight:600;font-size:13px}
+.val{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+.lien-action{flex:none;background:none;border:0;padding:4px 0;font:inherit;font-size:11.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--g);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.lien-action:hover{color:#c2f5dc}
+details.rang[open]>summary .lien-action{color:var(--dim)}
+details.rang>form,details.rang>p{margin:0 0 14px}
+details.rang>form+p{margin-top:-6px}
+.rang.danger .cle,.rang.danger .lien-action{color:var(--bad)}
+.prefixe{color:var(--dim);font-family:var(--mono)}
+
+/* ── Comptes Minecraft ── */
+.liste a.nom{--t:28px;display:flex;align-items:center;gap:10px;padding:4px 10px 4px 4px;margin-left:-4px;border-radius:10px}
+.liste a.nom .tete{--t:28px}
+.liste a.nom:hover{background:var(--champ-2)}
+.liste a.nom[aria-current]{background:var(--champ-2);box-shadow:inset 0 0 0 1px rgb(var(--fg-rgb) / .12)}
+.badge{display:inline-flex;align-items:center;gap:3px}
+.badge .ic{width:11px;height:11px}
+
+/* ── Cosmétiques ── */
+.cosmetiques{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.cosm{display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--champ)}
+.cosm-ic{display:grid;place-items:center;width:34px;height:34px;border-radius:9px;background:rgb(142 170 240 / .1);color:#b8ccf4}
+.cosm-nom{font-weight:600;font-size:13px;line-height:1.3}
+.etat{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted)}
+.etat .ic{width:12px;height:12px}
+.cosm.equipe{border-color:rgb(143 224 189 / .35);background:rgb(143 224 189 / .05)}
+.cosm.equipe .etat{color:var(--ok)}
+.cosm.equipe .cosm-ic{background:rgb(143 224 189 / .12);color:var(--ok)}
+.cosm.verrou{opacity:.45}
+.carte p.texte strong{color:var(--text)}
+.carte form.ligne+p.texte{margin:12px 0 0}
+
+/* ── Le joueur en 3D, devant le paysage ── */
+.vitrine{position:absolute;inset:0;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px;padding-bottom:3%}
+.scene3d{display:grid;place-items:center;width:260px;height:380px;perspective:1400px;transform:scale(1.35);margin:60px 0}
+.joueur{position:relative;width:0;height:0;transform-style:preserve-3d;animation:pivote 9s ease-in-out infinite alternate}
+@keyframes pivote{from{transform:rotateX(-9deg) rotateY(-40deg)}to{transform:rotateX(-9deg) rotateY(40deg)}}
+.m{position:absolute;left:0;top:0;transform-style:preserve-3d}
+.m .f{position:absolute;left:0;top:0;overflow:hidden;backface-visibility:hidden}
+.m .f img{position:absolute;width:640px;max-width:none;image-rendering:pixelated;user-select:none;pointer-events:none}
+.ombre{position:absolute;left:-80px;top:140px;width:160px;height:40px;border-radius:50%;background:radial-gradient(closest-side,rgb(0 0 0 / .6),transparent);transform:rotateX(90deg)}
+.vitrine-nom{display:inline-flex;align-items:center;gap:8px;padding:6px 8px 6px 14px;border-radius:999px;font-weight:600;font-size:13.5px;background:rgb(9 9 11 / .55);border:1px solid rgb(255 255 255 / .1);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+
+/* ── Demande d'autorisation ── */
+.paire{display:flex;align-items:center;gap:14px;margin-bottom:4px}
+.paire-app{width:56px;height:56px;image-rendering:pixelated;filter:drop-shadow(0 6px 24px rgb(142 170 240 / .35))}
+.liaison{display:flex;gap:5px}
+.liaison i{width:5px;height:5px;border-radius:50%;background:var(--dim);animation:liaison 1.4s ease-in-out infinite}
+.liaison i:nth-child(2){animation-delay:.2s}
+.liaison i:nth-child(3){animation-delay:.4s}
+@keyframes liaison{50%{background:var(--text)}}
+.paire-moi{--t:56px;display:grid;place-items:center;width:56px;height:56px;border-radius:14px;overflow:hidden;background:var(--champ-2);border:1px solid rgb(var(--fg-rgb) / .1)}
+.paire-moi .tete{--t:56px;border-radius:0}
+.initiale{font-size:24px;font-weight:700}
+.qui{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:10px 14px;margin-bottom:18px;border-radius:12px;border:1px solid var(--line);background:var(--champ);text-align:left}
+.qui div{min-width:0}
+.qui strong{display:block;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qui div span{font-size:12.5px;color:var(--dim)}
+.lg-main>.droits{display:flex;flex-direction:column;gap:14px;width:100%;margin:0 0 20px;padding:0;list-style:none;text-align:left}
+.droits li{display:flex;gap:12px;align-items:flex-start}
+.droit-ic{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:9px;background:var(--champ-2);border:1px solid var(--line);color:var(--muted)}
+.droits strong{display:block;font-size:13.5px;font-weight:600}
+.droits span{display:block;font-size:12.5px;line-height:1.45;color:var(--dim)}
+.choix{display:grid;grid-template-columns:1fr 1fr;gap:10px;width:100%}
 
 /* ── Petits écrans : le paysage en bandeau au-dessus ── */
 @media (max-width:900px){
@@ -151,6 +228,10 @@ details[open] summary{margin-bottom:10px}
   .lg-side{min-height:0;padding:22px 8px 18px;gap:24px}
   .large .lg-main{margin-top:0}
   .lg-quote{display:none}
+  .large .lg-art{height:320px}
+  .scene3d{transform:scale(.7);margin:0}
+  .vitrine{gap:0}
+  .cle{width:120px}
 }
 @media (max-width:460px){
   .carte .ligne{flex-wrap:wrap}

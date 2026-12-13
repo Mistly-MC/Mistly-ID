@@ -27,6 +27,8 @@ pub struct Config {
     /// origine exigée des formulaires, adresses de retour de Google et Discord.
     pub url: String,
     pub dossier: PathBuf,
+    /// Le site Mistly (`https://mistly.cc`) : skins et cosmétiques des comptes Minecraft.
+    pub site: String,
     pub google: Option<Fournisseur>,
     pub discord: Option<Fournisseur>,
     /// Jeton de l'API d'administration (32 caractères ou plus), sinon pas d'administration.
@@ -51,6 +53,10 @@ impl Config {
         if !dev && !url.starts_with("https://") {
             return Err("MISTID_URL doit commencer par https:// (MISTID_DEV=1 pour un essai en local)".into());
         }
+        let site = var("MISTID_SITE").unwrap_or_else(|| "https://mistly.cc".into()).trim_end_matches('/').to_string();
+        if !site.starts_with("https://") {
+            return Err("MISTID_SITE doit commencer par https://".into());
+        }
         let admin = var("MISTID_ADMIN_TOKEN");
         if admin.as_ref().is_some_and(|a| a.len() < 32) {
             return Err("MISTID_ADMIN_TOKEN doit faire au moins 32 caractères".into());
@@ -59,6 +65,7 @@ impl Config {
             port: var("PORT").and_then(|p| p.parse().ok()).unwrap_or(3100),
             url,
             dossier: PathBuf::from(var("MISTID_DATA_DIR").unwrap_or_else(|| "data".into())),
+            site,
             google: fournisseur("GOOGLE"),
             discord: fournisseur("DISCORD"),
             admin,

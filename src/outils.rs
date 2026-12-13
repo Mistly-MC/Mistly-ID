@@ -56,14 +56,7 @@ pub fn forme_jeton(t: &str) -> bool {
 }
 
 pub fn cookie(entetes: &HeaderMap, nom: &str) -> Option<String> {
-    entetes
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(';'))
-        .filter_map(|p| p.trim().split_once('='))
-        .find(|(k, _)| *k == nom)
-        .map(|(_, v)| v.to_string())
+    entetes.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).filter_map(|p| p.trim().split_once('=')).find(|(k, _)| *k == nom).map(|(_, v)| v.to_string())
 }
 
 pub fn ajouter_cookie(res: &mut Response, valeur: &str) {
@@ -123,11 +116,20 @@ pub fn uuid_hors_ligne(pseudo: &str) -> String {
 
 /// Texte affiché (nom) : sans caractères de contrôle ni d'inversion de sens, espaces réduits,
 /// coupé à `max` caractères.
+/// Signes combinants (accents empilés, « zalgo », cercles décoratifs comme `꙰`) : ils
+/// débordent sur les lignes voisines. Les lettres accentuées précomposées (é, ñ…) restent.
+fn combinant(c: char) -> bool {
+    matches!(c, '\u{0300}'..='\u{036F}' | '\u{0483}'..='\u{0489}' | '\u{1AB0}'..='\u{1AFF}' | '\u{1DC0}'..='\u{1DFF}' | '\u{20D0}'..='\u{20FF}' | '\u{FE20}'..='\u{FE2F}' | '\u{A66F}'..='\u{A67D}' | '\u{A69E}'..='\u{A69F}')
+}
+
+/// Hexadécimal en minuscules.
+pub fn hex(o: &[u8]) -> String {
+    o.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 pub fn nettoyer(texte: &str, max: usize) -> String {
-    let propre: String = texte
-        .chars()
-        .filter(|c| !c.is_control() && !matches!(*c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'))
-        .collect();
+    let propre: String =
+        texte.chars().filter(|c| !c.is_control() && !matches!(*c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}') && !combinant(*c)).collect();
     propre.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect()
 }
 
@@ -139,11 +141,7 @@ pub fn nettoyer(texte: &str, max: usize) -> String {
 /// Cloudflare (ou un conteneur voisin).
 pub fn adresse(entetes: &HeaderMap) -> String {
     let lire = |nom: &str| entetes.get(nom).and_then(|v| v.to_str().ok());
-    let pair = lire("x-forwarded-for")
-        .and_then(|v| v.rsplit(',').next())
-        .or_else(|| lire("x-real-ip"))
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let pair = lire("x-forwarded-for").and_then(|v| v.rsplit(',').next()).or_else(|| lire("x-real-ip")).map(str::trim).filter(|s| !s.is_empty());
     let cloudflare = lire("cf-connecting-ip").map(str::trim).filter(|s| s.parse::<IpAddr>().is_ok());
     match (pair, cloudflare) {
         (Some(p), Some(c)) if p.parse().is_ok_and(|ip| relais_de_confiance(&ip)) => c.to_string(),
@@ -171,15 +169,8 @@ fn relais_de_confiance(ip: &IpAddr) -> bool {
         (0xAC40_0000, 13), // 172.64.0.0
         (0x8300_4800, 22), // 131.0.72.0
     ];
-    const V6: [(u128, u8); 7] = [
-        (0x2400_cb00 << 96, 32),
-        (0x2606_4700 << 96, 32),
-        (0x2803_f800 << 96, 32),
-        (0x2405_b500 << 96, 32),
-        (0x2405_8100 << 96, 32),
-        (0x2a06_98c0 << 96, 29),
-        (0x2c0f_f248 << 96, 32),
-    ];
+    const V6: [(u128, u8); 7] =
+        [(0x2400_cb00 << 96, 32), (0x2606_4700 << 96, 32), (0x2803_f800 << 96, 32), (0x2405_b500 << 96, 32), (0x2405_8100 << 96, 32), (0x2a06_98c0 << 96, 29), (0x2c0f_f248 << 96, 32)];
     match ip {
         IpAddr::V4(v4) => {
             let n = u32::from(*v4);
@@ -190,9 +181,7 @@ fn relais_de_confiance(ip: &IpAddr) -> bool {
                 return relais_de_confiance(&IpAddr::V4(v4));
             }
             let n = u128::from(*v6);
-            v6.is_loopback()
-                || (v6.segments()[0] & 0xfe00) == 0xfc00
-                || V6.iter().any(|&(base, l)| n >> (128 - l) == base >> (128 - l))
+            v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00 || V6.iter().any(|&(base, l)| n >> (128 - l) == base >> (128 - l))
         }
     }
 }
@@ -219,6 +208,8 @@ mod tests {
     fn noms_nettoyes() {
         assert_eq!(nettoyer("  a\u{202E}b \n c ", 10), "ab c");
         assert_eq!(nettoyer("abcdef", 3), "abc");
+        assert_eq!(nettoyer("A\u{A670}Endɘr\u{0336}Mythɘx", 32), "AEndɘrMythɘx");
+        assert_eq!(nettoyer("Éloïse", 32), "Éloïse");
     }
 
     #[test]

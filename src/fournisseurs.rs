@@ -196,17 +196,41 @@ fn revendications_google(jeton: &str, client_id: &str, nonce: &str, t: u64) -> R
 /// Ce pseudo est-il celui d'un compte Minecraft premium ? `Some(true)` : oui (refusé comme pseudo
 /// hors ligne : personne ne prend le nom d'un vrai joueur), `None` : Mojang ne répond pas.
 pub async fn pseudo_premium(http: &reqwest::Client, pseudo: &str) -> Option<bool> {
-    for url in [
-        format!("https://api.mojang.com/users/profiles/minecraft/{pseudo}"),
-        format!("https://api.minecraftservices.com/minecraft/profile/lookup/name/{pseudo}"),
-    ] {
+    for url in [format!("https://api.mojang.com/users/profiles/minecraft/{pseudo}"), format!("https://api.minecraftservices.com/minecraft/profile/lookup/name/{pseudo}")] {
         match http.get(url).timeout(Duration::from_secs(8)).send().await {
-            Ok(r) if r.status().is_success() && r.status() != reqwest::StatusCode::NO_CONTENT => return Some(true),
-            Ok(r) if r.status() == reqwest::StatusCode::NOT_FOUND || r.status() == reqwest::StatusCode::NO_CONTENT => return Some(false),
+            Ok(r) if r.status().is_success() && r.status() != reqwest::StatusCode::NO_CONTENT => {
+                return Some(true);
+            }
+            Ok(r) if r.status() == reqwest::StatusCode::NOT_FOUND || r.status() == reqwest::StatusCode::NO_CONTENT => {
+                return Some(false);
+            }
             _ => continue,
         }
     }
     None
+}
+
+/// Mojang confirme-t-il que `pseudo` vient de rejoindre le « serveur » `defi` ? Rend le pseudo
+/// exact et l'UUID avec tirets du compte premium. `Err` : Mojang injoignable.
+pub async fn a_rejoint(http: &reqwest::Client, pseudo: &str, defi: &str) -> Result<Option<(String, String)>, ()> {
+    let url = format!("https://sessionserver.mojang.com/session/minecraft/hasJoined?username={}&serverId={}", encoder(pseudo), encoder(defi));
+    let r = http.get(url).timeout(Duration::from_secs(8)).send().await.map_err(|_| ())?;
+    if r.status() == reqwest::StatusCode::NO_CONTENT || r.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !r.status().is_success() {
+        return Err(());
+    }
+    let v: Value = r.json().await.map_err(|_| ())?;
+    let nom = v["name"].as_str().filter(|n| crate::outils::pseudo_valide(n));
+    let id = v["id"].as_str().filter(|i| i.len() == 32 && i.bytes().all(|b| b.is_ascii_hexdigit()));
+    Ok(match (nom, id) {
+        (Some(n), Some(i)) => {
+            let i = i.to_ascii_lowercase();
+            Some((n.to_string(), format!("{}-{}-{}-{}-{}", &i[..8], &i[8..12], &i[12..16], &i[16..20], &i[20..])))
+        }
+        _ => None,
+    })
 }
 
 #[cfg(test)]

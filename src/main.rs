@@ -24,6 +24,7 @@ mod fournisseurs;
 mod oauth;
 mod outils;
 mod pages;
+mod profil;
 mod scene;
 mod stockage;
 
@@ -42,11 +43,14 @@ pub struct Etat {
     pub cle: cle::Cle,
     pub http: reqwest::Client,
     pub debit: debit::Debit,
+    pub profil: profil::Cache,
 }
 
 /// En-têtes de sécurité de toutes les réponses.
 async fn securite(req: Request, next: Next) -> Response {
     let style = req.uri().path() == "/style.css" || req.uri().path().starts_with("/assets/");
+    // le skin d'un compte : public chez Mojang, gardé par ce navigateur seulement
+    let skin = req.uri().path().starts_with("/account/skin/");
     let mut res = next.run(req).await;
     let h = res.headers_mut();
     let mut mettre = |nom: &'static str, valeur: &'static str| {
@@ -71,6 +75,8 @@ async fn securite(req: Request, next: Next) -> Response {
     mettre("permissions-policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()");
     if style {
         mettre("cache-control", "public, max-age=86400");
+    } else if skin {
+        mettre("cache-control", "private, max-age=600");
     } else {
         // rien d'un compte ne reste dans un cache
         mettre("cache-control", "no-store");
@@ -105,6 +111,9 @@ pub fn routes(etat: Arc<Etat>) -> Router {
         .route("/login/{fournisseur}/callback", get(pages::rappel))
         .route("/logout", post(pages::deconnexion))
         .route("/account/name", post(pages::renommer))
+        .route("/account/username", post(pages::changer_utilisateur))
+        .route("/account/premium/remove", post(pages::retirer_premium))
+        .route("/account/skin/{pseudo}", get(pages::skin))
         .route("/account/minecraft/add", post(pages::ajouter_pseudo))
         .route("/account/minecraft/remove", post(pages::retirer_pseudo))
         .route("/account/link/{fournisseur}", post(pages::lier))
@@ -119,6 +128,8 @@ pub fn routes(etat: Arc<Etat>) -> Router {
         .route("/oauth/revoke", post(oauth::revoquer))
         .route("/api/me", get(oauth::moi))
         .route("/api/minecraft", post(oauth::lier_pseudo))
+        .route("/api/minecraft/premium/challenge", post(oauth::defi_premium))
+        .route("/api/minecraft/premium", post(oauth::lier_premium))
         .route("/.well-known/jwks.json", get(oauth::jwks))
         .route("/.well-known/oauth-authorization-server", get(oauth::metadonnees))
         .route("/admin/api/account", get(admin::compte))
@@ -186,7 +197,7 @@ async fn main() {
         eprintln!("Mistly ID : ni Google ni Discord configuré, personne ne pourra se connecter");
     }
     let port = config.port;
-    let etat = Arc::new(Etat { stockage: stockage::Stockage::ouvrir(config.dossier.clone()), config, cle, http: http(), debit: debit::Debit::default() });
+    let etat = Arc::new(Etat { stockage: stockage::Stockage::ouvrir(config.dossier.clone()), config, cle, http: http(), debit: debit::Debit::default(), profil: profil::Cache::default() });
     println!("Mistly ID : clé publique {} (kid {}), {} comptes", etat.cle.publique(), etat.cle.kid, etat.stockage.nombre());
 
     let menage = etat.clone();
@@ -201,8 +212,5 @@ async fn main() {
     let app = routes(etat);
     let ecoute = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.expect("port");
     println!("Mistly ID sur le port {port}");
-    axum::serve(ecoute, app)
-        .with_graceful_shutdown(arret())
-        .await
-        .expect("serveur");
+    axum::serve(ecoute, app).with_graceful_shutdown(arret()).await.expect("serveur");
 }
