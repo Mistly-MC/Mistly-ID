@@ -29,7 +29,11 @@ code{font-family:var(--mono);font-size:12px;color:var(--dim)}
 
 /* ── Cadre : colonne + paysage ── */
 .lg{display:grid;grid-template-columns:minmax(340px,440px) minmax(0,1fr);gap:14px;min-height:100vh;padding:14px}
-.large .lg{grid-template-columns:minmax(380px,580px) minmax(0,1fr);align-items:start}
+/* Profil : tableau de bord en 3 colonnes (profil, joueur, services), sans défiler sur PC */
+.large .lg{grid-template-columns:minmax(350px,420px) minmax(0,1fr) minmax(330px,400px);grid-template-areas:"side art cote";align-items:start}
+.large .lg-side{grid-area:side}
+.large .lg-art{grid-area:art}
+.lg-cote{grid-area:cote;display:flex;flex-direction:column;gap:12px;padding:4px 0;animation:lg-in .6s .08s cubic-bezier(.2,.7,.2,1) backwards}
 .lg-side{display:flex;flex-direction:column;min-height:calc(100vh - 28px);padding:22px 26px}
 .lg-host{align-self:flex-start;display:inline-flex;align-items:center;gap:8px;font-family:var(--mono);font-size:11.5px;color:var(--dim)}
 .lg-host:hover{color:var(--text)}
@@ -176,8 +180,9 @@ details.rang>form+p{margin-top:-6px}
 
 /* ── Cosmétiques ── */
 .cosmetiques{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
-.cosm{display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--champ)}
-.cosm-ic{display:grid;place-items:center;width:34px;height:34px;border-radius:9px;background:rgb(142 170 240 / .1);color:#b8ccf4}
+.cosm{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:12px;border:1px solid var(--line);background:var(--champ)}
+.cosm-txt{display:flex;flex-direction:column;gap:1px;min-width:0}
+.cosm-ic{display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:9px;background:rgb(142 170 240 / .1);color:#b8ccf4}
 .cosm-nom{font-weight:600;font-size:13px;line-height:1.3}
 .etat{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted)}
 .etat .ic{width:12px;height:12px}
@@ -219,11 +224,42 @@ details.rang>form+p{margin-top:-6px}
 .droit-ic{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:9px;background:var(--champ-2);border:1px solid var(--line);color:var(--muted)}
 .droits strong{display:block;font-size:13.5px;font-weight:600}
 .droits span{display:block;font-size:12.5px;line-height:1.45;color:var(--dim)}
+.droits .droit-ic{display:grid;place-items:center;color:var(--muted)}
 .choix{display:grid;grid-template-columns:1fr 1fr;gap:10px;width:100%}
+
+@media (min-width:1101px){
+  .large .lg{height:100vh}
+  .large .lg-side,.lg-cote{height:calc(100vh - 28px);overflow-y:auto;scrollbar-width:none}
+  .large .lg-side::-webkit-scrollbar,.lg-cote::-webkit-scrollbar{display:none}
+  .large .lg-side{padding:18px 6px 14px}
+  .large .lg-main{margin:20px 0 auto}
+  .large .rang,.large .rang>summary{min-height:44px}
+  .lg-cote .cle{width:150px}
+}
+@media (max-width:1440px){
+  .scene3d{transform:scale(1.2);margin:40px 0}
+}
+@media (max-width:1280px){
+  .scene3d{transform:scale(1.05);margin:20px 0}
+}
+@media (max-width:1100px) and (min-width:901px){
+  .large .lg{grid-template-columns:minmax(360px,1fr) minmax(0,1fr);grid-template-areas:"side art" "cote art"}
+  .large .lg-art{grid-row:1 / span 2}
+  .lg-cote{padding:0 26px 22px}
+}
 
 /* ── Petits écrans : le paysage en bandeau au-dessus ── */
 @media (max-width:900px){
-  .lg,.large .lg{grid-template-columns:minmax(0,1fr);padding:10px}
+  .lg,.large .lg{grid-template-columns:minmax(0,1fr);grid-template-areas:none;padding:10px}
+  .large .lg-side,.large .lg-art,.lg-cote{grid-area:auto}
+  .lg-cote{padding:0 8px}
+  .large .lg{align-content:start;gap:18px}
+  /* le pied de page passe sous la colonne des services */
+  .large .lg-side{display:contents}
+  .large .lg-host{order:0;padding:4px 8px 0}
+  .large .lg-main{order:1;padding:0 8px}
+  .lg-cote{order:2}
+  .large .lg-foot{order:3;padding:4px 0 18px}
   .lg-art{order:-1;position:relative;top:0;height:200px;min-height:0}
   .lg-side{min-height:0;padding:22px 8px 18px;gap:24px}
   .large .lg-main{margin-top:0}
