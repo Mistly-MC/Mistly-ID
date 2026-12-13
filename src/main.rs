@@ -21,12 +21,14 @@ mod cle;
 mod config;
 mod debit;
 mod fournisseurs;
+mod intro;
 mod oauth;
 mod outils;
 mod pages;
 mod profil;
 mod scene;
 mod stockage;
+mod synchro;
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request};
@@ -130,6 +132,13 @@ pub fn routes(etat: Arc<Etat>) -> Router {
         .route("/api/minecraft", post(oauth::lier_pseudo))
         .route("/api/minecraft/premium/challenge", post(oauth::defi_premium))
         .route("/api/minecraft/premium", post(oauth::lier_premium))
+        // réglages et profils du launcher : plus que les 16 Kio des autres requêtes
+        .route("/api/sync", get(synchro::lire).put(synchro::envoyer).layer(DefaultBodyLimit::max(stockage::MAX_SYNCHRO + 4096)))
+        .route("/account/sync", post(synchro::regler))
+        .route("/account/telemetry", post(synchro::telemetrie))
+        .route("/account/launcher", post(synchro::launcher))
+        .route("/welcome", post(intro::envoyer))
+        .route("/welcome/skip", post(intro::passer))
         .route("/.well-known/jwks.json", get(oauth::jwks))
         .route("/.well-known/oauth-authorization-server", get(oauth::metadonnees))
         .route("/admin/api/account", get(admin::compte))

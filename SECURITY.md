@@ -45,6 +45,9 @@ La clé privée (`MISTID_SIGNING_KEY`) n'existe que dans Mistly ID ; elle est re
 ## Abus
 
 - Limites par adresse : pages 60/min, jetons 30/min, **5 créations de compte par heure**, 10 vérifications de pseudo par heure, API d'administration bloquée 1 h après 5 échecs.
+- Introduction (premier passage) : un seul formulaire (Origin + anti-CSRF), étapes en CSS sans script ; Entrée dans un champ ne l'envoie pas (bouton par défaut désactivé).
+- Synchronisation du launcher (`/api/sync`, jeton d'accès) : activée par le joueur seulement, 40 Kio au plus par compte, un fichier par compte (`synchro/<id>.json`, nom tiré de l'identifiant aléatoire, jamais d'un texte reçu), effacé quand elle est coupée ou le compte supprimé, inclus dans l'export. Le launcher n'y met jamais de jeton ni de mot de passe. Le panel ne peut changer que des réglages listés et vérifiés (langue, thème).
+- Avis de l'introduction : transmis à mistly.cc avec un jeton d'accès Mist ID (`/api/mistid/feedback`), sans autre donnée que la note, le texte et la langue.
 - Noms d'utilisateur (`@nom`) : uniques, `a-z 0-9 _ .`, des noms réservés (admin, mistly, support…), un changement tous les 7 jours.
 - Comptes premium : liés seulement après une preuve Mojang (`hasJoined` sur un défi de 40 caractères hexadécimaux, 2 min, usage unique, lié au Mist ID). Le jeton Minecraft ne quitte jamais le launcher : il ne va que chez Mojang. Un compte premium n'appartient qu'à un Mist ID ; 3 au plus.
 - Pseudos hors ligne : 3 par Mist ID, uniques, et **jamais le pseudo d'un compte premium** (vérifié chez Mojang) : personne ne se fait passer pour un vrai joueur.
