@@ -33,13 +33,14 @@ fn etat() -> (Arc<Etat>, std::path::PathBuf) {
         port: 0,
         url: URL.into(),
         dossier: dossier.clone(),
+        site: "https://site.invalid".into(),
         google: None,
         discord: Some(config::Fournisseur { client_id: "cid".into(), secret: "s".into() }),
         admin: Some("x".repeat(40)),
         dev: false,
     };
     let cle = cle::Cle::depuis_graine(&cle::Cle::nouvelle_graine()).unwrap();
-    (Arc::new(Etat { config, stockage, cle, http: crate::http(), debit: debit::Debit::default() }), dossier)
+    (Arc::new(Etat { config, stockage, cle, http: crate::http(), debit: debit::Debit::default(), profil: Default::default() }), dossier)
 }
 
 async fn envoyer(etat: &Arc<Etat>, req: Request<Body>) -> (StatusCode, axum::http::HeaderMap, String) {
@@ -177,7 +178,10 @@ async fn demandes_invalides_sans_redirection() {
     let (etat, dossier) = etat();
     for url in [
         format!("/oauth/authorize?response_type=code&client_id=inconnu&redirect_uri={}&state=etat1234&code_challenge={DEFI}&code_challenge_method=S256", crate::outils::encoder(RETOUR)),
-        format!("/oauth/authorize?response_type=code&client_id=mistly-launcher&redirect_uri={}&state=etat1234&code_challenge={DEFI}&code_challenge_method=S256", crate::outils::encoder("https://evil.example/cb")),
+        format!(
+            "/oauth/authorize?response_type=code&client_id=mistly-launcher&redirect_uri={}&state=etat1234&code_challenge={DEFI}&code_challenge_method=S256",
+            crate::outils::encoder("https://evil.example/cb")
+        ),
         format!("/oauth/authorize?response_type=code&client_id=mistly-launcher&redirect_uri={}&state=etat1234&code_challenge={DEFI}&code_challenge_method=plain", crate::outils::encoder(RETOUR)),
         format!("/oauth/authorize?response_type=token&client_id=mistly-launcher&redirect_uri={}&state=etat1234&code_challenge={DEFI}&code_challenge_method=S256", crate::outils::encoder(RETOUR)),
     ] {
@@ -232,5 +236,48 @@ async fn administration() {
     }
     let (s, _, _) = envoyer(&etat, req(&"x".repeat(40))).await;
     assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
+    let _ = std::fs::remove_dir_all(dossier);
+}
+
+#[tokio::test]
+async fn profil_et_nom_d_utilisateur() {
+    let (etat, dossier) = etat();
+    let (compte, _) = etat.stockage.connexion(Fournisseur::Discord, "9", "Kim", true).unwrap();
+    etat.stockage.ajouter_pseudo(&compte.id, "Kim_hl").unwrap();
+    let session = etat.stockage.ouvrir_session(&compte.id).unwrap();
+    let (_, csrf) = etat.stockage.session(&session).unwrap();
+    let cookie = format!("__Host-mistid={session}");
+    // la page du compte s'affiche même si mistly.cc ne répond pas (cosmétiques indisponibles)
+    let (s, _, html) = envoyer(&etat, get("/", Some(&cookie))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(html.contains("@kim") && html.contains("Kim_hl"));
+    // nom d'utilisateur : formulaire protégé, puis changé
+    let (s, _, _) = envoyer(&etat, post("/account/username", &format!("csrf={csrf}&utilisateur=kim.dev"), Some(&cookie), None)).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (_, h, _) = envoyer(&etat, post("/account/username", &format!("csrf={csrf}&utilisateur=kim.dev"), Some(&cookie), Some(URL))).await;
+    assert_eq!(lieu(&h), "/?msg=username_changed");
+    let (_, h, _) = envoyer(&etat, post("/account/username", &format!("csrf={csrf}&utilisateur=autre_nom"), Some(&cookie), Some(URL))).await;
+    assert_eq!(lieu(&h), "/?msg=username_soon");
+    // skin : seulement les pseudos de ce compte, seulement connecté
+    let (s, _, _) = envoyer(&etat, get("/account/skin/Notch", Some(&cookie))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _, _) = envoyer(&etat, get("/account/skin/Kim_hl", None)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    // preuve premium : le défi est lié au compte et ne sert qu'une fois
+    let acces = crate::oauth::jeton_acces(&etat, &compte, "mistly-launcher");
+    let api = |chemin: &str, corps: &str| {
+        Request::post(chemin).header(header::AUTHORIZATION, format!("Bearer {acces}")).header(header::CONTENT_TYPE, "application/json").body(Body::from(corps.to_string())).unwrap()
+    };
+    let (s, _, json) = envoyer(&etat, api("/api/minecraft/premium/challenge", "")).await;
+    assert_eq!(s, StatusCode::OK);
+    let defi = serde_json::from_str::<Value>(&json).unwrap()["serverId"].as_str().unwrap().to_string();
+    let (s, _, _) = envoyer(&etat, api("/api/minecraft/premium", r#"{"name":"Kim","serverId":"faux"}"#)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _, _) = envoyer(&etat, api("/api/minecraft/premium", &format!(r#"{{"name":"bad name","serverId":"{defi}"}}"#))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // sans jeton
+    let req = Request::post("/api/minecraft/premium/challenge").body(Body::empty()).unwrap();
+    let (s, _, _) = envoyer(&etat, req).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
     let _ = std::fs::remove_dir_all(dossier);
 }

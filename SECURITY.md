@@ -39,10 +39,14 @@ La clé privée (`MISTID_SIGNING_KEY`) n'existe que dans Mistly ID ; elle est re
 - Nouvel identifiant de session à chaque connexion (pas de fixation) ; « Déconnecter partout » ; bannissement = sessions fermées et jetons révoqués.
 - `Cache-Control: no-store`, `Referrer-Policy: same-origin` (les codes ne partent pas dans un Referer vers un autre site ; pas `no-referrer`, qui ferait envoyer `Origin: null` à nos propres formulaires), HSTS, `nosniff`, COOP/CORP.
 - Corps de requête limité à 16 Kio, délai de 30 s par requête.
+- Profil : le skin passe par `/account/skin/{pseudo}`, servi seulement pour les pseudos du compte connecté (pas un relais ouvert) ; PNG 64×64 ou 64×32 vérifié, 64 Kio au plus, gardé 10 min en mémoire. Le joueur en 3D est fait de CSS (classes générées, aucun style en ligne). Les cosmétiques sont lus sur mistly.cc avec un jeton d'accès Mist ID signé pour ce compte (client `mistly-id`, 15 min) : aucun secret partagé entre les deux services.
+- Noms affichés nettoyés : caractères de contrôle, de direction et signes combinants (« zalgo ») retirés.
 
 ## Abus
 
 - Limites par adresse : pages 60/min, jetons 30/min, **5 créations de compte par heure**, 10 vérifications de pseudo par heure, API d'administration bloquée 1 h après 5 échecs.
+- Noms d'utilisateur (`@nom`) : uniques, `a-z 0-9 _ .`, des noms réservés (admin, mistly, support…), un changement tous les 7 jours.
+- Comptes premium : liés seulement après une preuve Mojang (`hasJoined` sur un défi de 40 caractères hexadécimaux, 2 min, usage unique, lié au Mist ID). Le jeton Minecraft ne quitte jamais le launcher : il ne va que chez Mojang. Un compte premium n'appartient qu'à un Mist ID ; 3 au plus.
 - Pseudos hors ligne : 3 par Mist ID, uniques, et **jamais le pseudo d'un compte premium** (vérifié chez Mojang) : personne ne se fait passer pour un vrai joueur.
 - Un compte banni ne peut pas revenir en supprimant son Mist ID : les empreintes de ses comptes Google et Discord restent bannies.
 

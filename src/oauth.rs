@@ -40,9 +40,10 @@ use std::sync::Arc;
 
 use crate::Etat;
 use crate::debit::Sorte;
+use crate::fournisseurs;
 use crate::outils::{adresse, egal, forme_jeton, maintenant, redirection, uuid_hors_ligne};
 use crate::pages::{self, francais, gabarit, t};
-use crate::stockage::{Code, Compte, DUREE_CODE, DUREE_CONNEXION, Demande};
+use crate::stockage::{Code, Compte, DUREE_CODE, DUREE_CONNEXION, Demande, Refus};
 
 /// Audience des jetons d'accès : les services Mistly (mistly.cc).
 pub const AUDIENCE: &str = "mistly";
@@ -65,8 +66,12 @@ fn application(id: &str) -> Option<&'static Application> {
 /// Adresse de retour du launcher : exactement `http://127.0.0.1:<port>/callback` (RFC 8252 §7.3),
 /// rien d'autre (ni autre hôte, ni `localhost`, ni chemin ou paramètre en plus).
 pub fn retour_valide(uri: &str) -> bool {
-    let Some(reste) = uri.strip_prefix("http://127.0.0.1:") else { return false };
-    let Some(port) = reste.strip_suffix("/callback") else { return false };
+    let Some(reste) = uri.strip_prefix("http://127.0.0.1:") else {
+        return false;
+    };
+    let Some(port) = reste.strip_suffix("/callback") else {
+        return false;
+    };
     (1..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u32>().is_ok_and(|p| (1024..=65535).contains(&p))
 }
 
@@ -132,32 +137,60 @@ pub async fn continuer(State(etat): State<Arc<Etat>>, Query(s): Query<Suite>, en
         let msg = s.msg.as_deref().filter(|m| *m == "login_failed").map(|_| (false, t(fr, "La connexion a échoué. Réessaie.", "Sign-in failed. Try again.")));
         return pages::page_connexion(&etat, fr, Some((&id, app)), msg);
     };
+    let c = &session.compte;
+    let avatar = match crate::profil::comptes_minecraft(c).first() {
+        Some((p, _)) => crate::profil::tete(&format!("/account/skin/{p}")),
+        None => html! { span.initiale { (c.nom.chars().next().unwrap_or('?')) } },
+    };
+    let droit = |ic: maud::Markup, titre: &str, texte: &str| {
+        html! { li { span.droit-ic { (ic) } div { strong { (titre) } span { (texte) } } } }
+    };
+    let decision = |accepter: &str, classe: &str, texte: &str| {
+        html! {
+            form method="post" action="/oauth/decision" {
+                input type="hidden" name="csrf" value=(session.csrf);
+                input type="hidden" name="demande" value=(id);
+                input type="hidden" name="accepter" value=(accepter);
+                button class={ "bouton " (classe) } type="submit" { (texte) }
+            }
+        }
+    };
     gabarit(
         fr,
         t(fr, "Autoriser", "Authorize"),
         html! {
-            h1 { (app) }
-            p { (t(fr, "veut se connecter à ton Mist ID", "wants to connect to your Mist ID")) " " strong { (session.compte.nom) } "." }
-            ul class="discret petit" {
-                li { (t(fr, "voir ton nom et tes pseudos Minecraft hors ligne", "see your name and your offline Minecraft usernames")) }
-                li { (t(fr, "lier le pseudo hors ligne avec lequel tu joues", "link the offline username you play with")) }
-                li { (t(fr, "te connecter au réseau Mistly (amis, messages)", "sign you in to the Mistly network (friends, messages)")) }
+            div.paire aria-hidden="true" {
+                img.paire-app src="/assets/icone.png" alt="" width="56" height="56";
+                span.liaison { i {} i {} i {} }
+                span.paire-moi { (avatar) }
             }
-            div class="ligne" {
-                form method="post" action="/oauth/decision" {
+            h1.titre-app { (app) }
+            p.lg-sub { (t(fr, "veut accéder à ton Mist ID", "wants to access your Mist ID")) }
+            div.qui {
+                div { strong { (c.nom) } span { "@" (c.utilisateur) } }
+                form method="post" action="/logout" {
                     input type="hidden" name="csrf" value=(session.csrf);
-                    input type="hidden" name="demande" value=(id);
-                    input type="hidden" name="accepter" value="1";
-                    button class="bouton" type="submit" { (t(fr, "Autoriser", "Allow")) }
-                }
-                form method="post" action="/oauth/decision" {
-                    input type="hidden" name="csrf" value=(session.csrf);
-                    input type="hidden" name="demande" value=(id);
-                    input type="hidden" name="accepter" value="0";
-                    button class="bouton secondaire" type="submit" { (t(fr, "Refuser", "Deny")) }
+                    input type="hidden" name="suite" value=(id);
+                    button.lien-action type="submit" { (t(fr, "Changer", "Switch")) }
                 }
             }
-            p class="discret petit" { (t(fr, "Pas toi ? ", "Not you? ")) a href="/" { (t(fr, "Changer de compte", "Switch account")) } }
+            ul.droits {
+                (droit(pages::icone::utilisateur(), t(fr, "Voir ton profil", "See your profile"),
+                    t(fr, "Ton nom, ton @nom d'utilisateur et tes comptes Minecraft.", "Your name, your @username and your Minecraft accounts.")))
+                (droit(pages::icone::lien(), t(fr, "Lier ton compte Minecraft", "Link your Minecraft account"),
+                    t(fr, "Le pseudo hors ligne avec lequel tu joues, ou ton compte premium (vérifié par Mojang).", "The offline username you play with, or your premium account (verified by Mojang).")))
+                (droit(pages::icone::amis(), t(fr, "Te connecter au réseau Mistly", "Sign you in to the Mistly network"),
+                    t(fr, "Amis, messages et statut en ligne.", "Friends, messages and online status.")))
+            }
+            div.choix {
+                (decision("0", "secondaire", t(fr, "Refuser", "Deny")))
+                (decision("1", "", t(fr, "Autoriser", "Allow")))
+            }
+            p.lg-note {
+                (pages::icone::cadenas())
+                span { (t(fr, "Ton mot de passe Google ou Discord n'est jamais partagé. Retire l'accès quand tu veux : « Déconnecter partout » sur id.mistly.cc.",
+                          "Your Google or Discord password is never shared. Remove access anytime: \u{201c}Sign out everywhere\u{201d} on id.mistly.cc.")) }
+            }
         },
     )
 }
@@ -201,6 +234,7 @@ fn erreur_oauth(statut: StatusCode, code: &str) -> Response {
 pub fn jeton_acces(etat: &Etat, c: &Compte, client: &str) -> String {
     let t = maintenant();
     let mc: Vec<Value> = c.pseudos.iter().map(|p| json!({ "name": p, "uuid": uuid_hors_ligne(p) })).collect();
+    let premium: Vec<Value> = c.premium.iter().map(|p| json!({ "name": p.nom, "uuid": p.uuid })).collect();
     etat.cle.signer(&json!({
         "iss": etat.config.url,
         "sub": c.id,
@@ -209,7 +243,9 @@ pub fn jeton_acces(etat: &Etat, c: &Compte, client: &str) -> String {
         "exp": t + DUREE_ACCES,
         "client_id": client,
         "name": c.nom,
+        "username": c.utilisateur,
         "mc": mc,
+        "premium": premium,
     }))
 }
 
@@ -308,9 +344,62 @@ pub async fn moi(State(etat): State<Arc<Etat>>, entetes: HeaderMap) -> Response 
     if !etat.debit.compter(Sorte::Jeton, &adresse(&entetes)) {
         return erreur_oauth(StatusCode::TOO_MANY_REQUESTS, "slow_down");
     }
-    let Some((c, _)) = porteur(&etat, &entetes) else { return erreur_oauth(StatusCode::UNAUTHORIZED, "invalid_token") };
+    let Some((c, _)) = porteur(&etat, &entetes) else {
+        return erreur_oauth(StatusCode::UNAUTHORIZED, "invalid_token");
+    };
     let mc: Vec<Value> = c.pseudos.iter().map(|p| json!({ "name": p, "uuid": uuid_hors_ligne(p) })).collect();
-    Json(json!({ "id": c.id, "name": c.nom, "minecraft": mc })).into_response()
+    let premium: Vec<Value> = c.premium.iter().map(|p| json!({ "name": p.nom, "uuid": p.uuid })).collect();
+    Json(json!({ "id": c.id, "name": c.nom, "username": c.utilisateur, "minecraft": mc, "premium": premium })).into_response()
+}
+
+/// `POST /api/minecraft/premium/challenge` → `{ "serverId": "<40 hex>" }` : le launcher rejoint ce
+/// « serveur » chez Mojang avec son compte Microsoft (le jeton Minecraft ne quitte jamais le
+/// launcher), puis appelle `/api/minecraft/premium`.
+pub async fn defi_premium(State(etat): State<Arc<Etat>>, entetes: HeaderMap) -> Response {
+    if !etat.debit.compter(Sorte::Jeton, &adresse(&entetes)) {
+        return erreur_oauth(StatusCode::TOO_MANY_REQUESTS, "slow_down");
+    }
+    let Some((c, _)) = porteur(&etat, &entetes) else {
+        return erreur_oauth(StatusCode::UNAUTHORIZED, "invalid_token");
+    };
+    match etat.stockage.nouveau_defi(&c.id) {
+        Some(d) => Json(json!({ "serverId": d })).into_response(),
+        None => erreur_oauth(StatusCode::TOO_MANY_REQUESTS, "slow_down"),
+    }
+}
+
+/// `POST /api/minecraft/premium { "name": "…", "serverId": "…" }` : lie le compte premium que Mojang
+/// confirme (`hasJoined`). Répond avec un jeton d'accès à jour.
+pub async fn lier_premium(State(etat): State<Arc<Etat>>, entetes: HeaderMap, Json(corps): Json<Value>) -> Response {
+    let ip = adresse(&entetes);
+    if !etat.debit.compter(Sorte::Jeton, &ip) {
+        return erreur_oauth(StatusCode::TOO_MANY_REQUESTS, "slow_down");
+    }
+    let Some((c, client)) = porteur(&etat, &entetes) else {
+        return erreur_oauth(StatusCode::UNAUTHORIZED, "invalid_token");
+    };
+    let nom = corps["name"].as_str().unwrap_or("").trim();
+    let defi = corps["serverId"].as_str().unwrap_or("");
+    let refus = |statut: StatusCode, e: &str| (statut, Json(json!({ "error": e }))).into_response();
+    if !crate::outils::pseudo_valide(nom) || !etat.stockage.prendre_defi(defi, &c.id) {
+        return refus(StatusCode::BAD_REQUEST, "invalid");
+    }
+    let (nom, uuid) = match fournisseurs::a_rejoint(&etat.http, nom, defi).await {
+        Ok(Some(x)) => x,
+        Ok(None) => return refus(StatusCode::FORBIDDEN, "not_verified"),
+        Err(()) => return refus(StatusCode::SERVICE_UNAVAILABLE, "mojang"),
+    };
+    match etat.stockage.lier_premium(&c.id, &nom, &uuid) {
+        Ok(()) => {
+            let Some(c) = etat.stockage.compte(&c.id) else {
+                return erreur_oauth(StatusCode::UNAUTHORIZED, "invalid_token");
+            };
+            Json(json!({ "access_token": jeton_acces(&etat, &c, &client), "expires_in": DUREE_ACCES, "name": nom, "uuid": uuid })).into_response()
+        }
+        Err(Refus::DejaLie) => refus(StatusCode::CONFLICT, "taken"),
+        Err(Refus::TropDePseudos) => refus(StatusCode::CONFLICT, "too_many"),
+        Err(_) => refus(StatusCode::FORBIDDEN, "denied"),
+    }
 }
 
 /// `POST /api/minecraft { "name": "…" }` : lie ce pseudo hors ligne au compte (vérifié chez
@@ -320,11 +409,15 @@ pub async fn lier_pseudo(State(etat): State<Arc<Etat>>, entetes: HeaderMap, Json
     if !etat.debit.compter(Sorte::Jeton, &ip) {
         return erreur_oauth(StatusCode::TOO_MANY_REQUESTS, "slow_down");
     }
-    let Some((c, client)) = porteur(&etat, &entetes) else { return erreur_oauth(StatusCode::UNAUTHORIZED, "invalid_token") };
+    let Some((c, client)) = porteur(&etat, &entetes) else {
+        return erreur_oauth(StatusCode::UNAUTHORIZED, "invalid_token");
+    };
     let pseudo = corps["name"].as_str().unwrap_or("").trim();
     match pages::ajouter_pseudo_au_compte(&etat, &c.id, pseudo, &ip).await {
         Ok(()) => {
-            let Some(c) = etat.stockage.compte(&c.id) else { return erreur_oauth(StatusCode::UNAUTHORIZED, "invalid_token") };
+            let Some(c) = etat.stockage.compte(&c.id) else {
+                return erreur_oauth(StatusCode::UNAUTHORIZED, "invalid_token");
+            };
             Json(json!({ "access_token": jeton_acces(&etat, &c, &client), "expires_in": DUREE_ACCES })).into_response()
         }
         Err(e) => {

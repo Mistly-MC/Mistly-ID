@@ -32,10 +32,41 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::outils::{aleatoire, empreinte, maintenant};
+use crate::outils::{aleatoire, empreinte, hex, maintenant, nettoyer, octets};
 
 /// Pseudos Minecraft hors ligne par Mist ID.
 pub const MAX_PSEUDOS: usize = 3;
+/// Comptes Minecraft premium liés à un même Mist ID (vérifiés chez Mojang).
+pub const MAX_PREMIUM: usize = 3;
+/// Délai entre deux changements de nom d'utilisateur (le premier est libre).
+pub const DELAI_UTILISATEUR: u64 = 7 * 24 * 3600;
+/// Durée d'un défi de preuve Minecraft premium.
+pub const DUREE_DEFI: u64 = 120;
+/// Noms d'utilisateur que personne ne peut prendre (ils feraient croire à un compte officiel).
+const RESERVES: [&str; 22] = [
+    "admin",
+    "administrator",
+    "root",
+    "system",
+    "mistly",
+    "misty",
+    "mist",
+    "mistid",
+    "mistlyid",
+    "support",
+    "help",
+    "staff",
+    "team",
+    "moderator",
+    "mod",
+    "official",
+    "security",
+    "owner",
+    "brumora",
+    "minecraft",
+    "mojang",
+    "microsoft",
+];
 /// Durée d'une session du site (absolue).
 pub const DUREE_SESSION: u64 = 30 * 24 * 3600;
 /// Durée d'un jeton de rafraîchissement, prolongée à chaque usage (il change à chaque fois).
@@ -102,6 +133,34 @@ pub struct Compte {
     pub pseudos: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub banni: Option<Ban>,
+    /// Nom d'utilisateur (`@nom`) : unique, en minuscules.
+    #[serde(default)]
+    pub utilisateur: String,
+    /// Date du dernier changement de `utilisateur` (0 : jamais changé).
+    #[serde(default)]
+    pub utilisateur_change: u64,
+    /// Comptes Minecraft premium, prouvés par le launcher (Mojang `hasJoined`).
+    #[serde(default)]
+    pub premium: Vec<Premium>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Premium {
+    pub nom: String,
+    /// UUID avec tirets (version 4)
+    pub uuid: String,
+    pub lie: u64,
+}
+
+/// Nom d'utilisateur valide : 3 à 20 caractères `a-z`, `0-9`, `_` ou `.` (pas au bord, pas
+/// deux de suite), et pas réservé.
+pub fn utilisateur_valide(u: &str) -> bool {
+    (3..=20).contains(&u.len())
+        && u.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.')
+        && !u.starts_with('.')
+        && !u.ends_with('.')
+        && !u.contains("..")
+        && !RESERVES.contains(&u.trim_matches('_'))
 }
 
 impl Compte {
@@ -189,6 +248,10 @@ struct Donnees {
     index_liens: HashMap<String, String>,
     /// pseudo en minuscules → Mist ID
     index_pseudos: HashMap<String, String>,
+    /// nom d'utilisateur → Mist ID
+    index_utilisateurs: HashMap<String, String>,
+    /// UUID premium → Mist ID
+    index_premium: HashMap<String, String>,
     /// empreintes `fournisseur:id` bannies
     bannis: BTreeSet<String>,
     /// empreinte du jeton → jeton
@@ -201,6 +264,8 @@ struct Memoire {
     codes: HashMap<String, Code>,
     connexions: HashMap<String, ConnexionEnCours>,
     demandes: HashMap<String, Demande>,
+    /// défi Minecraft premium (`serverId`) → (Mist ID, expiration)
+    defis: HashMap<String, (String, u64)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -210,6 +275,9 @@ pub enum Refus {
     TropDePseudos,
     PseudoPris,
     PseudoInvalide,
+    UtilisateurInvalide,
+    UtilisateurPris,
+    TropTot,
     Banni,
     Plein,
     Inconnu,
@@ -272,7 +340,38 @@ impl Stockage {
         let jetons: HashMap<String, Rafraichissement> = lire(&dossier.join("jetons.json"));
         let mut d = Donnees { comptes: p.comptes, bannis, jetons, ..Default::default() };
         d.reindexer();
-        Self { dossier, donnees: Mutex::new(d), memoire: Mutex::new(Memoire::default()) }
+        let s = Self { dossier, donnees: Mutex::new(d), memoire: Mutex::new(Memoire::default()) };
+        s.migrer();
+        s
+    }
+
+    /// Comptes d'avant les noms d'utilisateur : un nom tiré de leur nom affiché, qui est aussi
+    /// nettoyé (signes combinants).
+    fn migrer(&self) {
+        let mut d = self.donnees.lock().unwrap();
+        let ids: Vec<String> = d.comptes.keys().cloned().collect();
+        let mut change = false;
+        for id in ids {
+            let c = &d.comptes[&id];
+            let propre = nettoyer(&c.nom, 32);
+            let manque = c.utilisateur.is_empty();
+            if propre == c.nom && !manque {
+                continue;
+            }
+            let u = if manque { Some(d.proposer_utilisateur(&propre)) } else { None };
+            let c = d.comptes.get_mut(&id).unwrap();
+            if !propre.is_empty() {
+                c.nom = propre;
+            }
+            if let Some(u) = u {
+                c.utilisateur = u.clone();
+                d.index_utilisateurs.insert(u, id);
+            }
+            change = true;
+        }
+        if change {
+            self.sauver_comptes(&d);
+        }
     }
 
     #[cfg(test)]
@@ -322,17 +421,23 @@ impl Stockage {
         if d.comptes.len() >= MAX_COMPTES || !creation_permise {
             return Err(Refus::Plein);
         }
+        let nom = nettoyer(nom, 32);
+        let utilisateur = d.proposer_utilisateur(&nom);
         let mut c = Compte {
             id: aleatoire(16),
-            nom: if nom.is_empty() { format!("Joueur {}", aleatoire(3)) } else { nom.to_string() },
+            nom: if nom.is_empty() { format!("Joueur {}", aleatoire(3)) } else { nom },
             cree: maintenant(),
             google: None,
             discord: None,
             pseudos: Vec::new(),
             banni: None,
+            utilisateur,
+            utilisateur_change: 0,
+            premium: Vec::new(),
         };
         *c.lien_mut(f) = Some(id_externe.to_string());
         d.index_liens.insert(cle, c.id.clone());
+        d.index_utilisateurs.insert(c.utilisateur.clone(), c.id.clone());
         d.comptes.insert(c.id.clone(), c.clone());
         self.sauver_comptes(&d);
         Ok((c, true))
@@ -364,16 +469,113 @@ impl Stockage {
         if liens <= 1 {
             return Err(Refus::DernierLien);
         }
-        let Some(id) = c.lien_mut(f).take() else { return Ok(()) };
+        let Some(id) = c.lien_mut(f).take() else {
+            return Ok(());
+        };
         d.index_liens.remove(&cle_lien(f, &id));
         self.sauver_comptes(&d);
         Ok(())
     }
 
     pub fn renommer(&self, compte: &str, nom: &str) -> Result<(), Refus> {
+        let nom = nettoyer(nom, 32);
+        if nom.chars().count() < 2 {
+            return Err(Refus::Inconnu);
+        }
         let mut d = self.donnees.lock().unwrap();
-        d.comptes.get_mut(compte).ok_or(Refus::Inconnu)?.nom = nom.to_string();
+        d.comptes.get_mut(compte).ok_or(Refus::Inconnu)?.nom = nom;
         self.sauver_comptes(&d);
+        Ok(())
+    }
+
+    /// Change le nom d'utilisateur : libre la première fois, puis une fois tous les 7 jours.
+    pub fn changer_utilisateur(&self, compte: &str, nouveau: &str) -> Result<(), Refus> {
+        let nouveau = nouveau.trim().trim_start_matches('@').to_ascii_lowercase();
+        if !utilisateur_valide(&nouveau) {
+            return Err(Refus::UtilisateurInvalide);
+        }
+        let mut d = self.donnees.lock().unwrap();
+        match d.index_utilisateurs.get(&nouveau) {
+            Some(id) if id == compte => return Ok(()),
+            Some(_) => return Err(Refus::UtilisateurPris),
+            None => {}
+        }
+        let c = d.comptes.get_mut(compte).ok_or(Refus::Inconnu)?;
+        if c.utilisateur_change != 0 && maintenant() < c.utilisateur_change + DELAI_UTILISATEUR {
+            return Err(Refus::TropTot);
+        }
+        let ancien = std::mem::replace(&mut c.utilisateur, nouveau.clone());
+        c.utilisateur_change = maintenant();
+        d.index_utilisateurs.remove(&ancien);
+        d.index_utilisateurs.insert(nouveau, compte.to_string());
+        self.sauver_comptes(&d);
+        Ok(())
+    }
+
+    /// Le compte de ce nom d'utilisateur.
+    pub fn par_utilisateur(&self, u: &str) -> Option<Compte> {
+        let d = self.donnees.lock().unwrap();
+        d.index_utilisateurs.get(&u.trim_start_matches('@').to_ascii_lowercase()).and_then(|id| d.comptes.get(id)).cloned()
+    }
+
+    // ───────────── Minecraft premium ─────────────
+
+    /// Un défi pour prouver un compte premium : le launcher rejoint ce `serverId` chez Mojang
+    /// (comme pour un serveur), puis Mistly ID demande à Mojang si c'est fait (`hasJoined`).
+    pub fn nouveau_defi(&self, compte: &str) -> Option<String> {
+        let mut m = self.memoire.lock().unwrap();
+        let t = maintenant();
+        m.defis.retain(|_, (_, e)| *e > t);
+        if m.defis.len() >= MAX_EN_MEMOIRE || m.defis.values().filter(|(c, _)| c == compte).count() >= 5 {
+            return None;
+        }
+        let defi = hex(&octets(20));
+        m.defis.insert(defi.clone(), (compte.to_string(), t + DUREE_DEFI));
+        Some(defi)
+    }
+
+    /// Consomme le défi : seulement pour ce compte, une fois, avant expiration.
+    pub fn prendre_defi(&self, defi: &str, compte: &str) -> bool {
+        let mut m = self.memoire.lock().unwrap();
+        match m.defis.remove(defi) {
+            Some((c, e)) => c == compte && e > maintenant(),
+            None => false,
+        }
+    }
+
+    /// Lie un compte premium (déjà prouvé chez Mojang). Déjà à ce compte : met son pseudo à jour.
+    pub fn lier_premium(&self, compte: &str, nom: &str, uuid: &str) -> Result<(), Refus> {
+        let mut d = self.donnees.lock().unwrap();
+        match d.index_premium.get(uuid) {
+            Some(id) if id != compte => return Err(Refus::DejaLie),
+            _ => {}
+        }
+        let c = d.comptes.get_mut(compte).ok_or(Refus::Inconnu)?;
+        if c.banni.is_some() {
+            return Err(Refus::Banni);
+        }
+        if let Some(p) = c.premium.iter_mut().find(|p| p.uuid == uuid) {
+            p.nom = nom.to_string();
+        } else {
+            if c.premium.len() >= MAX_PREMIUM {
+                return Err(Refus::TropDePseudos);
+            }
+            c.premium.push(Premium { nom: nom.to_string(), uuid: uuid.to_string(), lie: maintenant() });
+            d.index_premium.insert(uuid.to_string(), compte.to_string());
+        }
+        self.sauver_comptes(&d);
+        Ok(())
+    }
+
+    pub fn retirer_premium(&self, compte: &str, uuid: &str) -> Result<(), Refus> {
+        let mut d = self.donnees.lock().unwrap();
+        let c = d.comptes.get_mut(compte).ok_or(Refus::Inconnu)?;
+        let avant = c.premium.len();
+        c.premium.retain(|p| p.uuid != uuid);
+        if c.premium.len() != avant {
+            d.index_premium.remove(uuid);
+            self.sauver_comptes(&d);
+        }
         Ok(())
     }
 
@@ -469,8 +671,7 @@ impl Stockage {
             }
         }
         // au-delà de 10 connexions pour un compte, les plus anciennes partent
-        let mut familles: Vec<(String, u64)> =
-            d.jetons.values().filter(|j| j.compte == compte && !j.remplace).map(|j| (j.famille.clone(), j.expire)).collect();
+        let mut familles: Vec<(String, u64)> = d.jetons.values().filter(|j| j.compte == compte && !j.remplace).map(|j| (j.famille.clone(), j.expire)).collect();
         if famille.is_none() && familles.len() >= MAX_JETONS_PAR_COMPTE {
             familles.sort_by_key(|f| f.1);
             let trop: BTreeSet<String> = familles.iter().take(familles.len() + 1 - MAX_JETONS_PAR_COMPTE).map(|f| f.0.clone()).collect();
@@ -479,13 +680,7 @@ impl Stockage {
         let jeton = aleatoire(32);
         d.jetons.insert(
             empreinte(&jeton),
-            Rafraichissement {
-                compte: compte.to_string(),
-                client: client.to_string(),
-                famille: famille.unwrap_or_else(|| aleatoire(12)),
-                expire: t + DUREE_RAFRAICHISSEMENT,
-                remplace: false,
-            },
+            Rafraichissement { compte: compte.to_string(), client: client.to_string(), famille: famille.unwrap_or_else(|| aleatoire(12)), expire: t + DUREE_RAFRAICHISSEMENT, remplace: false },
         );
         self.sauver_jetons(&d);
         Some(jeton)
@@ -617,10 +812,7 @@ impl Stockage {
         }
         let etat = aleatoire(24);
         let lien = aleatoire(24);
-        m.connexions.insert(
-            empreinte(&etat),
-            ConnexionEnCours { fournisseur, verifieur, nonce, lien: empreinte(&lien), but, expire: maintenant() + DUREE_CONNEXION },
-        );
+        m.connexions.insert(empreinte(&etat), ConnexionEnCours { fournisseur, verifieur, nonce, lien: empreinte(&lien), but, expire: maintenant() + DUREE_CONNEXION });
         Some((etat, lien))
     }
 
@@ -671,10 +863,39 @@ impl Stockage {
 }
 
 impl Donnees {
+    /// Un nom d'utilisateur libre, tiré du nom affiché (`Alex Dupont` → `alexdupont`), sinon
+    /// avec des chiffres au bout.
+    fn proposer_utilisateur(&self, nom: &str) -> String {
+        let mut base: String = nom.chars().filter_map(|c| if c.is_ascii_alphanumeric() || c == '_' { Some(c.to_ascii_lowercase()) } else { None }).take(15).collect();
+        if base.len() < 3 {
+            base = "joueur".into();
+        }
+        let libre = |u: &str| utilisateur_valide(u) && !self.index_utilisateurs.contains_key(u);
+        if libre(&base) {
+            return base;
+        }
+        loop {
+            let o = octets(3);
+            let n = (u32::from(o[0]) << 16 | u32::from(o[1]) << 8 | u32::from(o[2])) % 10_000;
+            let u = format!("{base}{n}");
+            if libre(&u) {
+                return u;
+            }
+        }
+    }
+
     fn reindexer(&mut self) {
         self.index_liens.clear();
         self.index_pseudos.clear();
+        self.index_utilisateurs.clear();
+        self.index_premium.clear();
         for c in self.comptes.values() {
+            if !c.utilisateur.is_empty() {
+                self.index_utilisateurs.insert(c.utilisateur.clone(), c.id.clone());
+            }
+            for p in &c.premium {
+                self.index_premium.insert(p.uuid.clone(), c.id.clone());
+            }
             for f in Fournisseur::TOUS {
                 if let Some(id) = c.lien(f) {
                     self.index_liens.insert(cle_lien(f, id), c.id.clone());
@@ -773,9 +994,7 @@ mod tests {
     #[test]
     fn codes_a_usage_unique() {
         let (s, dossier) = Stockage::temporaire();
-        let c = s
-            .nouveau_code(Code { compte: "a".into(), client: "c".into(), redirection: "r".into(), defi: "d".into(), expire: maintenant() + 60 })
-            .unwrap();
+        let c = s.nouveau_code(Code { compte: "a".into(), client: "c".into(), redirection: "r".into(), defi: "d".into(), expire: maintenant() + 60 }).unwrap();
         assert!(s.prendre_code(&c).is_some());
         assert!(s.prendre_code(&c).is_none());
         let _ = std::fs::remove_dir_all(dossier);
@@ -790,6 +1009,81 @@ mod tests {
         assert!(s.finir_connexion(&etat, &lien).is_none());
         let (etat, lien) = s.commencer_connexion(Fournisseur::Discord, "v".into(), "n".into(), But::Connexion { demande: None }).unwrap();
         assert!(s.finir_connexion(&etat, &lien).is_some());
+        let _ = std::fs::remove_dir_all(dossier);
+    }
+
+    #[test]
+    fn noms_d_utilisateur() {
+        let (s, dossier) = Stockage::temporaire();
+        let (a, _) = s.connexion(Fournisseur::Discord, "1", "Alex Dupont", true).unwrap();
+        let (b, _) = s.connexion(Fournisseur::Discord, "2", "Alex Dupont", true).unwrap();
+        // tiré du nom affiché, unique
+        assert_eq!(a.utilisateur, "alexdupont");
+        assert!(b.utilisateur.starts_with("alexdupont") && b.utilisateur != a.utilisateur);
+        // invalide, réservé, déjà pris
+        for faux in ["ab", "al ex", ".alex", "alex.", "a..b", "admin", "_mistly_", "trop_long_pour_un_nom_x"] {
+            assert_eq!(s.changer_utilisateur(&a.id, faux), Err(Refus::UtilisateurInvalide), "{faux}");
+        }
+        assert_eq!(s.changer_utilisateur(&a.id, &b.utilisateur), Err(Refus::UtilisateurPris));
+        // le premier changement est libre (avec ou sans @, en majuscules), le suivant attend 7 jours
+        s.changer_utilisateur(&a.id, "@Ender.Mythex").unwrap();
+        assert_eq!(s.par_utilisateur("ender.mythex").unwrap().id, a.id);
+        assert_eq!(s.changer_utilisateur(&a.id, "autre_nom"), Err(Refus::TropTot));
+        // l'ancien nom est libéré
+        s.donnees.lock().unwrap().comptes.get_mut(&b.id).unwrap().utilisateur_change = 0;
+        s.changer_utilisateur(&b.id, "alexdupont").unwrap();
+        // gardé après réouverture
+        drop(s);
+        let s = Stockage::ouvrir(dossier.clone());
+        assert_eq!(s.par_utilisateur("ender.mythex").unwrap().id, a.id);
+        assert_eq!(s.par_utilisateur("alexdupont").unwrap().id, b.id);
+        let _ = std::fs::remove_dir_all(dossier);
+    }
+
+    #[test]
+    fn anciens_comptes_migres() {
+        let (s, dossier) = Stockage::temporaire();
+        let (a, _) = s.connexion(Fournisseur::Discord, "1", "Sam", true).unwrap();
+        {
+            let mut d = s.donnees.lock().unwrap();
+            let c = d.comptes.get_mut(&a.id).unwrap();
+            c.utilisateur.clear();
+            c.nom = "A\u{A670}Sam\u{0336}".into();
+            s.sauver_comptes(&d);
+        }
+        drop(s);
+        let s = Stockage::ouvrir(dossier.clone());
+        let c = s.compte(&a.id).unwrap();
+        assert_eq!((c.nom.as_str(), c.utilisateur.as_str()), ("ASam", "asam"));
+        let _ = std::fs::remove_dir_all(dossier);
+    }
+
+    #[test]
+    fn comptes_premium_et_defis() {
+        let (s, dossier) = Stockage::temporaire();
+        let (a, _) = s.connexion(Fournisseur::Discord, "1", "A", true).unwrap();
+        let (b, _) = s.connexion(Fournisseur::Discord, "2", "B", true).unwrap();
+        // un défi ne sert qu'une fois, et seulement à son compte
+        let d = s.nouveau_defi(&a.id).unwrap();
+        assert_eq!(d.len(), 40);
+        assert!(!s.prendre_defi(&d, &b.id));
+        let d = s.nouveau_defi(&a.id).unwrap();
+        assert!(s.prendre_defi(&d, &a.id));
+        assert!(!s.prendre_defi(&d, &a.id));
+        // un compte premium n'appartient qu'à un Mist ID ; son pseudo suit les changements
+        let notch = "069a79f4-44e9-4726-a5be-fca90e38aaf5";
+        s.lier_premium(&a.id, "Notch", notch).unwrap();
+        assert_eq!(s.lier_premium(&b.id, "Notch", notch), Err(Refus::DejaLie));
+        s.lier_premium(&a.id, "Notch2", notch).unwrap();
+        assert_eq!(s.compte(&a.id).unwrap().premium.len(), 1);
+        assert_eq!(s.compte(&a.id).unwrap().premium[0].nom, "Notch2");
+        for i in 0..2 {
+            s.lier_premium(&a.id, "X", &format!("00000000-0000-4000-8000-00000000000{i}")).unwrap();
+        }
+        assert_eq!(s.lier_premium(&a.id, "Y", "00000000-0000-4000-8000-000000000009"), Err(Refus::TropDePseudos));
+        // retiré : libre pour un autre Mist ID
+        s.retirer_premium(&a.id, notch).unwrap();
+        s.lier_premium(&b.id, "Notch", notch).unwrap();
         let _ = std::fs::remove_dir_all(dossier);
     }
 }
