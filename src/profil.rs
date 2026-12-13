@@ -244,7 +244,8 @@ fn pose_assise(nom: &str, centre: Vec3) -> Option<Pose> {
 /// y vers le haut, les pieds debout à 0, l'avant vers -z. Le joueur est assis sur son bord avant.
 type Vec3 = (f32, f32, f32);
 const NUAGE: [(Vec3, Vec3); 15] = [
-    ((-10.0, 10.0, -2.6), (10.0, 13.0, 4.0)),
+    // le bord où il est assis : sous lui seulement (au-dessus des hanches), pas reculé
+    ((-10.0, 12.0, -2.6 - RECUL), (10.0, 13.2, 4.0)),
     ((-14.0, 4.0, 2.2), (14.0, 12.0, 16.0)),
     ((-17.0, 6.0, 4.0), (-13.0, 11.0, 14.0)),
     ((13.0, 5.0, 3.0), (17.0, 10.0, 12.0)),
@@ -263,9 +264,13 @@ const NUAGE: [(Vec3, Vec3); 15] = [
 
 /// Un cube de Blockbench en centre et taille, en pixels du skin (y vers le bas, la tête en haut à
 /// 0, l'avant vers +z).
+/// Le nuage est reculé de `RECUL` (vers l'arrière) : son bord avant passe derrière les jambes, qui
+/// pendent devant lui sans le traverser.
+const RECUL: f32 = 2.6;
+
 fn cube_du_nuage((de, a): (Vec3, Vec3)) -> (Vec3, Vec3) {
     (
-        (-(de.0 + a.0) / 2.0, 32.0 - (de.1 + a.1) / 2.0, -(de.2 + a.2) / 2.0),
+        (-(de.0 + a.0) / 2.0, 32.0 - (de.1 + a.1) / 2.0, -(de.2 + a.2) / 2.0 - RECUL),
         (a.0 - de.0, a.1 - de.1, a.2 - de.2),
     )
 }

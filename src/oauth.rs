@@ -473,6 +473,23 @@ pub async fn lier_pseudo(State(etat): State<Arc<Etat>>, entetes: HeaderMap, Json
     }
 }
 
+/// `DELETE /api/minecraft { "name": "…" }` : le launcher retire ce pseudo hors ligne du Mist ID
+/// (le joueur l'a supprimé de ses comptes). Répond avec un jeton d'accès à jour.
+pub async fn delier_pseudo(State(etat): State<Arc<Etat>>, entetes: HeaderMap, Json(corps): Json<Value>) -> Response {
+    if !etat.debit.compter(Sorte::Jeton, &adresse(&entetes)) {
+        return erreur_oauth(StatusCode::TOO_MANY_REQUESTS, "slow_down");
+    }
+    let Some((c, client)) = porteur(&etat, &entetes) else {
+        return erreur_oauth(StatusCode::UNAUTHORIZED, "invalid_token");
+    };
+    let pseudo = corps["name"].as_str().unwrap_or("").trim();
+    let _ = etat.stockage.retirer_pseudo(&c.id, pseudo);
+    let Some(c) = etat.stockage.compte(&c.id) else {
+        return erreur_oauth(StatusCode::UNAUTHORIZED, "invalid_token");
+    };
+    Json(json!({ "access_token": jeton_acces(&etat, &c, &client), "expires_in": DUREE_ACCES })).into_response()
+}
+
 pub async fn jwks(State(etat): State<Arc<Etat>>) -> Response {
     Json(etat.cle.jwks()).into_response()
 }

@@ -483,6 +483,11 @@ impl Stockage {
         let _ = self.modifier_compte(compte, |c| c.site_vu = maintenant());
     }
 
+    /// Le joueur a déconnecté mistly.cc depuis son profil.
+    pub fn oublier_site(&self, compte: &str) {
+        let _ = self.modifier_compte(compte, |c| c.site_vu = 0);
+    }
+
     /// Le launcher qui vient de se synchroniser (version et système déjà vérifiés).
     pub fn noter_launcher(&self, compte: &str, version: &str, systeme: &str) {
         let _ = self.modifier_compte(compte, |c| {

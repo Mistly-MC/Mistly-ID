@@ -177,63 +177,100 @@ pub async fn page(State(etat): State<Arc<Etat>>, entetes: HeaderMap, Query(f): Q
         Some("unbanned") => Some(t("Compte débanni.", "Account unbanned.")),
         _ => None,
     };
-    let stat = |n: usize, texte: &str| html! { div.stat { strong { (n) } span { (texte) } } };
+    use crate::pages::icone;
+    let stat = |ic: Markup, n: usize, texte: &str, sorte: &str| {
+        html! { div class={ "adm-stat " (sorte) } { span.adm-stat-ic { (ic) } div { strong { (n) } span { (texte) } } } }
+    };
     let contenu = html! {
-        header.admin-haut {
-            a.admin-logo href="/" { img src="/assets/icone.png" alt="" width="28" height="28"; span { "Mist ID · " (t("Équipe", "Team")) } }
-            a.lien-action href={ (crate::pages::SITE) "/admin" } { "mistly.cc/admin" }
+        header.adm-hero {
+            div.adm-ciel aria-hidden="true" { (maud::PreEscaped(crate::pages::SCENE.as_str())) }
+            div.adm-barre {
+                a.adm-logo href="/" { img src="/assets/icone.png" alt="" width="30" height="30"; span { "Mist ID" } span.badge.ok { (t("Équipe", "Team")) } }
+                nav.adm-liens {
+                    a href={ (crate::pages::SITE) "/admin" } { "mistly.cc/admin" }
+                    a href="/" { (t("Mon profil", "My profile")) }
+                }
+            }
+            div.adm-titre {
+                h1 { (t("Utilisateurs", "Users")) }
+                p { (t("Tous les Mist ID : comptes Minecraft, launcher, bannissements.", "Every Mist ID: Minecraft accounts, launcher, bans.")) }
+            }
+            div.adm-stats {
+                (stat(icone::amis(), total, t("comptes", "accounts"), ""))
+                (stat(icone::couronne(), premium, t("avec un compte premium", "with a premium account"), ""))
+                (stat(icone::ecran(), launchers, t("connectés à un launcher", "signed in to a launcher"), ""))
+                (stat(icone::synchro(), synchro, t("synchro activée", "sync on"), ""))
+                (stat(icone::alerte(), bannis, t("bannis", "banned"), if bannis > 0 { "rouge" } else { "" }))
+            }
         }
-        @if let Some(m) = message { p.flash.ok { (m) } }
-        div.stats {
-            (stat(total, t("comptes", "accounts")))
-            (stat(premium, t("avec un compte premium", "with a premium account")))
-            (stat(launchers, t("connectés à un launcher", "signed in to a launcher")))
-            (stat(synchro, t("synchro activée", "sync on")))
-            (stat(bannis, t("bannis", "banned")))
+        @if let Some(m) = message { div.flash.ok role="status" { (icone::coche()) span { (m) } } }
+        form.adm-recherche method="get" action="/admin" role="search" {
+            label.adm-champ {
+                (icone::loupe())
+                input type="text" name="q" value=[q.as_deref()] placeholder=(t("Nom, @utilisateur, pseudo Minecraft ou Mist ID", "Name, @username, Minecraft name or Mist ID")) aria-label=(t("Rechercher", "Search")) autocomplete="off" spellcheck="false";
+            }
+            button.bouton.petit type="submit" { (t("Rechercher", "Search")) }
+            @if q.is_some() { a.adm-effacer href="/admin" { (t("Effacer", "Clear")) } }
         }
-        form.admin-recherche method="get" action="/admin" {
-            input type="search" name="q" value=[q.as_deref()] placeholder=(t("Nom, @utilisateur, pseudo Minecraft ou Mist ID", "Name, @username, Minecraft name or Mist ID")) aria-label=(t("Rechercher", "Search"));
-            button.bouton.secondaire type="submit" { (t("Rechercher", "Search")) }
-        }
-        p.discret { (liste.len()) " " (t("résultat(s)", "result(s)")) " · page " (page) " / " (pages) }
-        div.admin-liste {
+        p.adm-compte { strong { (liste.len()) } " " (t("compte(s)", "account(s)")) @if pages > 1 { " · page " (page) " / " (pages) } }
+        div.adm-table {
+            div.adm-entete {
+                span { (t("Utilisateur", "User")) }
+                span { (t("Connexion", "Sign-in")) }
+                span { "Minecraft" }
+                span { "Launcher" }
+                span {}
+            }
+            @if liste.is_empty() { p.adm-vide { (t("Aucun compte ne correspond.", "No account matches.")) } }
             @for c in liste.iter().skip((page - 1) * PAR_PAGE).take(PAR_PAGE) {
                 @let n = etat.stockage.connexions_actives(&c.id);
-                article class={ "admin-compte" @if c.banni.is_some() { " banni" } } {
-                    div.admin-qui {
-                        strong { (c.nom) }
-                        span.discret { "@" (c.utilisateur) }
-                        code { (c.id) }
+                @let initiale = c.nom.chars().find(|x| x.is_alphanumeric()).map_or('?', |x| x.to_ascii_uppercase());
+                article class={ "adm-ligne" @if c.banni.is_some() { " banni" } } {
+                    div.adm-qui {
+                        span.adm-av aria-hidden="true" { (initiale) }
+                        div {
+                            strong { (c.nom) @if c.id == s.compte.id { " " span.badge { (t("toi", "you")) } } }
+                            span { "@" (c.utilisateur) }
+                            code { (c.id) }
+                        }
                     }
-                    div.admin-infos {
-                        span { (if c.google.is_some() { "Google" } else if c.discord.is_some() { "Discord" } else { "—" }) " · " (t("créé ", "created ")) (crate::pages::il_y_a(fr, c.cree)) }
-                        span {
-                            @for p in &c.premium { span.badge.ok { (p.nom) } " " }
-                            @for p in &c.pseudos { span.badge { (p) } " " }
-                            @if c.premium.is_empty() && c.pseudos.is_empty() { span.discret { (t("aucun compte Minecraft", "no Minecraft account")) } }
+                    div.adm-col {
+                        span.adm-fourn {
+                            @if c.google.is_some() { (icone::google()) "Google" } @else if c.discord.is_some() { (icone::discord()) "Discord" } @else { "—" }
                         }
-                        span {
-                            @if let Some(l) = &c.launcher { "v" (l.version) " · " (l.systeme) " · " (crate::pages::il_y_a(fr, l.vu)) }
-                            @else { span.discret { (t("launcher jamais synchronisé", "launcher never synced")) } }
-                            " · " (n) " " (t("connexion(s)", "session(s)"))
-                            @if c.synchro { " · " (t("synchro", "sync")) }
-                        }
-                        @if let Some(b) = &c.banni { span.err { (t("Banni : ", "Banned: ")) (b.raison) } }
+                        span.adm-discret { (t("créé ", "created ")) (crate::pages::il_y_a(fr, c.cree)) }
                     }
-                    @if c.banni.is_some() {
-                        form method="post" action="/admin/unban" {
-                            input type="hidden" name="csrf" value=(s.csrf);
-                            input type="hidden" name="id" value=(c.id);
-                            button.lien-action type="submit" { (t("Débannir", "Unban")) }
+                    div.adm-col.adm-mc {
+                        @for p in &c.premium { span.badge.ok title="premium" { (p.nom) } }
+                        @for p in &c.pseudos { span.badge title=(t("hors ligne", "offline")) { (p) } }
+                        @if c.premium.is_empty() && c.pseudos.is_empty() { span.adm-discret { "—" } }
+                    }
+                    div.adm-col {
+                        @if let Some(l) = &c.launcher {
+                            span { "v" (l.version) span.adm-discret { " · " (l.systeme) } }
+                            span.adm-discret { (crate::pages::il_y_a(fr, l.vu)) " · " (n) " " (t("connexion(s)", "session(s)")) @if c.synchro { " · sync" } }
+                        } @else {
+                            span.adm-discret { (t("jamais synchronisé", "never synced")) }
+                            span.adm-discret { (n) " " (t("connexion(s)", "session(s)")) }
                         }
-                    } @else if c.id != s.compte.id {
-                        details.admin-ban {
-                            summary.lien-action.danger { (t("Bannir", "Ban")) }
-                            form method="post" action="/admin/ban" {
+                    }
+                    div.adm-actions {
+                        @if let Some(b) = &c.banni {
+                            span.adm-raison title=(b.raison) { (t("Banni", "Banned")) @if !b.raison.is_empty() { " : " (b.raison) } }
+                            form method="post" action="/admin/unban" {
                                 input type="hidden" name="csrf" value=(s.csrf);
                                 input type="hidden" name="id" value=(c.id);
-                                input type="text" name="raison" maxlength="200" required placeholder=(t("Raison", "Reason"));
-                                button.bouton.danger type="submit" { (t("Bannir", "Ban")) }
+                                button.lien-action type="submit" { (t("Débannir", "Unban")) }
+                            }
+                        } @else if c.id != s.compte.id {
+                            details.adm-ban {
+                                summary.lien-action.danger { (t("Bannir", "Ban")) }
+                                form method="post" action="/admin/ban" {
+                                    input type="hidden" name="csrf" value=(s.csrf);
+                                    input type="hidden" name="id" value=(c.id);
+                                    input type="text" name="raison" maxlength="200" required placeholder=(t("Raison", "Reason")) aria-label=(t("Raison", "Reason"));
+                                    button.bouton.petit.danger type="submit" { (t("Bannir", "Ban")) }
+                                }
                             }
                         }
                     }
@@ -241,9 +278,9 @@ pub async fn page(State(etat): State<Arc<Etat>>, entetes: HeaderMap, Query(f): Q
             }
         }
         @if pages > 1 {
-            nav.admin-pages {
-                @if page > 1 { a.lien-action href=(lien(page - 1)) { (t("Précédente", "Previous")) } }
-                @if page < pages { a.lien-action href=(lien(page + 1)) { (t("Suivante", "Next")) } }
+            nav.adm-pages {
+                @if page > 1 { a.bouton.petit.secondaire href=(lien(page - 1)) { (t("← Précédente", "← Previous")) } } @else { span {} }
+                @if page < pages { a.bouton.petit.secondaire href=(lien(page + 1)) { (t("Suivante →", "Next →")) } }
             }
         }
     };
@@ -261,9 +298,10 @@ fn page_equipe(fr: bool, contenu: Markup) -> Response {
                 meta name="color-scheme" content="dark";
                 title { "Mist ID · Admin" }
                 link rel="icon" href="/assets/icone.png";
+                link rel="preload" href="/assets/Geist-latin.woff2" as="font" type="font/woff2" crossorigin;
                 link rel="stylesheet" href="/style.css";
             }
-            body.admin { main.admin-main { (contenu) } }
+            body.admin { main.adm { (contenu) } }
         }
     };
     let mut res = page.into_response();

@@ -153,7 +153,7 @@ pub fn page(
                         div.synchro-anim aria-hidden="true" {
                             span.appareil { (icone::ecran()) }
                             span.flux { i {} i {} i {} }
-                            span.nuage { img src="/assets/icone.png" alt="" width="40" height="40"; }
+                            span.nuage-icone { img src="/assets/icone.png" alt="" width="40" height="40"; }
                             span.flux.inverse { i {} i {} i {} }
                             span.appareil { (icone::ecran()) }
                         }

@@ -52,6 +52,7 @@ fn etat() -> (Arc<Etat>, std::path::PathBuf) {
             http: crate::http(),
             debit: debit::Debit::default(),
             profil: Default::default(),
+            appels: Default::default(),
         }),
         dossier,
     )
@@ -685,5 +686,31 @@ async fn page_de_l_equipe() {
     let (_, h, _) = envoyer(&etat, post("/admin/unban", &corps, Some(&cookie), Some(URL))).await;
     assert_eq!(lieu(&h), "/admin?msg=unbanned");
     assert!(etat.stockage.compte(&joueur.id).unwrap().banni.is_none());
+    let _ = std::fs::remove_dir_all(dossier);
+}
+
+#[tokio::test]
+async fn synchroniser_depuis_le_profil() {
+    let (etat, dossier) = etat();
+    let (c, _) = etat.stockage.connexion(Fournisseur::Discord, "60", "Joueur", true).unwrap();
+    etat.stockage.regler_synchro(&c.id, true);
+    etat.stockage.finir_intro(&c.id);
+    let session = etat.stockage.ouvrir_session(&c.id).unwrap();
+    let (_, csrf) = etat.stockage.session(&session).unwrap();
+    let cookie = format!("__Host-mistid={session}");
+    // le bouton : la demande part, la page attend le launcher en se rechargeant
+    let (_, h, _) = envoyer(&etat, post("/account/sync-now", &format!("csrf={csrf}"), Some(&cookie), Some(URL))).await;
+    let vers = lieu(&h);
+    assert!(vers.starts_with("/?sync="));
+    let (_, _, html) = envoyer(&etat, get(&vers, Some(&cookie))).await;
+    assert!(html.contains(r#"http-equiv="refresh""#) && html.contains("Syncing with your launcher"));
+    // le launcher prend la demande, se synchronise, revient attendre : c'est fait
+    assert!(etat.appels.attendre(&c.id, std::time::Duration::from_millis(10)).await);
+    assert!(!etat.appels.attendre(&c.id, std::time::Duration::from_millis(10)).await);
+    let (_, _, html) = envoyer(&etat, get(&vers, Some(&cookie))).await;
+    assert!(!html.contains(r#"http-equiv="refresh""#) && html.contains("Launcher synced."));
+    // sans jeton anti-CSRF : refusé
+    let (s, _, _) = envoyer(&etat, post("/account/sync-now", "csrf=faux", Some(&cookie), Some(URL))).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
     let _ = std::fs::remove_dir_all(dossier);
 }

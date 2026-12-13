@@ -198,6 +198,9 @@ pub mod icone {
     pub fn telecharger() -> Markup {
         trait_(r#"<path d="M12 4v11M7 10l5 5 5-5M4 20h16"/>"#)
     }
+    pub fn loupe() -> Markup {
+        trait_(r#"<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>"#)
+    }
     pub fn sortie() -> Markup {
         trait_(r#"<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 17l5-5-5-5M15 12H4"/>"#)
     }
@@ -214,12 +217,14 @@ pub mod icone {
 
 /// Une page : à gauche le contenu, à droite le paysage (comme la connexion admin de mistly.cc).
 /// `large` : la page du compte, plus longue, dont la colonne est plus large.
+#[allow(clippy::too_many_arguments)]
 fn mise_en_page(
     fr: bool,
     titre: &str,
     large: bool,
     vitrine: Option<Markup>,
     cote: Option<Markup>,
+    rafraichir: Option<&str>,
     contenu: Markup,
 ) -> Response {
     let page = html! {
@@ -230,6 +235,8 @@ fn mise_en_page(
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 meta name="robots" content="noindex, nofollow";
                 meta name="color-scheme" content="dark";
+                // « Synchroniser » : la page se recharge seule (aucun script)
+                @if let Some(r) = rafraichir { meta http-equiv="refresh" content=(r); }
                 title { (titre) " · Mistly ID" }
                 link rel="icon" href="/assets/icone.png";
                 link rel="preload" href="/assets/Geist-latin.woff2" as="font" type="font/woff2" crossorigin;
@@ -265,7 +272,7 @@ fn mise_en_page(
 }
 
 pub fn gabarit(fr: bool, titre: &str, contenu: Markup) -> Response {
-    mise_en_page(fr, titre, false, None, None, contenu)
+    mise_en_page(fr, titre, false, None, None, None, contenu)
 }
 
 /// Le logo et « Mistly ID », en haut des petites pages.
@@ -344,6 +351,8 @@ pub(crate) fn refuse(fr: bool) -> Response {
 #[derive(Deserialize, Default)]
 pub struct Message {
     msg: Option<String>,
+    /// « Synchroniser » demandé à cette date : la page attend le launcher
+    sync: Option<u64>,
     /// le compte Minecraft affiché (pseudo)
     mc: Option<String>,
 }
@@ -482,6 +491,18 @@ pub(crate) fn message(fr: bool, code: &str) -> Option<(bool, &'static str)> {
                 "All your devices were signed out."
             },
         ),
+        "site_out" => (true, t(fr, "mistly.cc est déconnecté.", "mistly.cc is signed out.")),
+        "site_fail" => (false, t(fr, "mistly.cc ne répond pas : réessaie dans un moment.", "mistly.cc isn't answering: try again in a moment.")),
+        "syncing" => (true, t(fr, "Synchronisation avec ton launcher…", "Syncing with your launcher…")),
+        "synced" => (true, t(fr, "Launcher synchronisé.", "Launcher synced.")),
+        "sync_silent" => (
+            false,
+            t(
+                fr,
+                "Le launcher n'a pas répondu : ouvre-le, connecté à ce Mist ID, puis réessaie.",
+                "The launcher didn't answer: open it, signed in to this Mist ID, then try again.",
+            ),
+        ),
         "already_linked" => (
             false,
             if fr {
@@ -574,7 +595,16 @@ pub async fn accueil(
     let msg = q.msg.as_deref().and_then(|m| message(fr, m));
     match connecte(&etat, &entetes) {
         Some(s) if !s.compte.intro => crate::intro::page(fr, &s, 1, None, &Default::default(), msg),
-        Some(s) => page_compte(&etat, fr, &s, msg, q.mc.as_deref()).await,
+        Some(s) => {
+            // « Synchroniser » : fait, en attente du launcher (la page se recharge), ou sans réponse
+            let (msg, rafraichir) = match q.sync {
+                Some(t) if etat.appels.fait(&s.compte.id) >= t => (message(fr, "synced"), None),
+                Some(t) if maintenant().saturating_sub(t) < 25 => (message(fr, "syncing"), Some(format!("2;url=/?sync={t}"))),
+                Some(_) => (message(fr, "sync_silent"), None),
+                None => (msg, None),
+            };
+            page_compte(&etat, fr, &s, msg, q.mc.as_deref(), rafraichir.as_deref()).await
+        }
         None => page_connexion(&etat, fr, None, msg),
     }
 }
@@ -676,6 +706,7 @@ async fn page_compte(
     s: &Connecte,
     msg: Option<(bool, &str)>,
     choix: Option<&str>,
+    rafraichir: Option<&str>,
 ) -> Response {
     let c = &s.compte;
     let csrf = &s.csrf;
@@ -795,23 +826,30 @@ async fn page_compte(
             @for f in Fournisseur::TOUS {
                 @if fournisseurs::actif(&etat.config, f) || c.lien(f).is_some() { (lien_fournisseur(f)) }
             }
-            // mistly.cc : skins, cosmétiques et bug tracker (aucune connexion qui dure à couper)
+            // mistly.cc : skins et cosmétiques toujours ; le bug tracker tant qu'il y est connecté
             div.rang {
                 span.cle { span.logo { img src="/assets/icone.png" alt="" width="18" height="18"; } "mistly.cc" }
-                span.val {
+                span.val.pile {
                     span.badge.ok { (t(fr, "lié", "linked")) }
                     span.version {
-                        (t(fr, "cosmétiques", "cosmetics"))
-                        @if c.site_vu > 0 { " · " (t(fr, "bugs ", "bugs ")) (il_y_a(fr, c.site_vu)) }
+                        @if c.site_vu > 0 { (t(fr, "bug tracker · ", "bug tracker · ")) (il_y_a(fr, c.site_vu)) }
+                        @else { (t(fr, "cosmétiques", "cosmetics")) }
                     }
                 }
-                a.lien-action href={ (SITE) "/bugs" } { (t(fr, "Ouvrir", "Open")) }
+                @if c.site_vu > 0 {
+                    form method="post" action="/account/site/signout" {
+                        input type="hidden" name="csrf" value=(csrf);
+                        button.lien-action type="submit" { (t(fr, "Déconnecter", "Sign out")) }
+                    }
+                } @else {
+                    a.lien-action href={ (SITE) "/bugs" } { (t(fr, "Ouvrir", "Open")) }
+                }
             }
             @for app in crate::oauth::APPLICATIONS.iter().filter(|a| a.rafraichir) {
                 @let n = applications.iter().find(|(id, _)| id == app.id).map_or(0, |(_, n)| *n);
                 div.rang {
                     span.cle { span.logo { img src="/assets/icone.png" alt="" width="18" height="18"; } (app.nom) }
-                    span.val {
+                    span.val.pile {
                         @if n > 0 {
                             span.badge.ok { (n) " " (t(fr, if n > 1 { "appareils" } else { "appareil" }, if n > 1 { "devices" } else { "device" })) }
                             @if let Some(l) = c.launcher.as_ref().filter(|_| app.id == "mistly-launcher") {
@@ -847,7 +885,10 @@ async fn page_compte(
                 }
                 // le launcher de ce PC (protocole `mistly:`) se synchronise tout de suite
                 @if c.synchro {
-                    a.lien-action href="mistly://sync" title=(t(fr, "Ouvre le Mistly Launcher de ce PC et le synchronise", "Opens the Mistly Launcher on this PC and syncs it")) { (t(fr, "Synchroniser", "Sync now")) }
+                    form method="post" action="/account/sync-now" {
+                        input type="hidden" name="csrf" value=(csrf);
+                        button.lien-action type="submit" title=(t(fr, "Le launcher ouvert se synchronise tout de suite", "The open launcher syncs right away")) { (t(fr, "Synchroniser", "Sync now")) }
+                    }
                 }
                 form method="post" action="/account/sync" {
                     input type="hidden" name="csrf" value=(csrf);
@@ -941,6 +982,7 @@ async fn page_compte(
         true,
         vitrine,
         Some(cote),
+        rafraichir,
         html! {
             header.cpt-tete {
                 @match &choisi {
@@ -1534,6 +1576,33 @@ pub async fn delier(
     match etat.stockage.delier(&s.compte.id, f) {
         Ok(()) => redirection("/?msg=unlinked"),
         Err(_) => redirection("/?msg=last_link"),
+    }
+}
+
+/// Services connectés : déconnecte ce Mist ID du bug tracker de mistly.cc (le site oublie ses
+/// sessions, `/api/mistid/signout`).
+pub async fn deconnecter_site(
+    State(etat): State<Arc<Etat>>,
+    entetes: HeaderMap,
+    Form(c): Form<Csrf>,
+) -> Response {
+    let fr = francais(&entetes);
+    let Some(s) = formulaire_ok(&etat, &entetes, &c.csrf) else {
+        return refuse(fr);
+    };
+    let jeton = crate::oauth::jeton_acces(&etat, &s.compte, "mistly-id");
+    let r = etat
+        .http
+        .post(format!("{}/api/mistid/signout", etat.config.site))
+        .bearer_auth(jeton)
+        .timeout(std::time::Duration::from_secs(8))
+        .send()
+        .await;
+    if r.is_ok_and(|r| r.status().is_success()) {
+        etat.stockage.oublier_site(&s.compte.id);
+        redirection("/?msg=site_out")
+    } else {
+        redirection("/?msg=site_fail")
     }
 }
 
