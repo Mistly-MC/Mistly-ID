@@ -23,7 +23,7 @@ Service **à part** de mistly.cc : son propre conteneur, ses propres secrets, so
 | `MISTID_DATA_DIR` | `/app/data` dans l'image. |
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Connexion Discord. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Connexion Google. |
-| `MISTID_SITE` | `https://mistly.cc` par défaut. Skins (`/skin`, `/player`) et cosmétiques (`/api/mistid/cosmetics`, avec un jeton d'accès Mist ID) des comptes Minecraft affichés sur le profil, et avis donnés dans l'introduction (`/api/mistid/feedback`). |
+| `MISTID_SITE` | `https://mistly.cc` par défaut. Skins (`/skin`, `/player`) et cosmétiques (`/api/mistid/cosmetics`, avec un jeton d'accès Mist ID) des comptes Minecraft affichés sur le profil, avis donnés dans l'introduction (`/api/mistid/feedback`) et tenue changée depuis le profil (`/api/mistid/outfit`). Le bug tracker de ce site se connecte par Mist ID (client `mistly-web`, retour sur `<MISTID_SITE>/bugs/auth/callback`). |
 | `MISTID_ADMIN_TOKEN` | Facultatif, 32 caractères ou plus : ouvre l'API d'administration (`src/admin.rs`). |
 | `PORT` | 3100 par défaut. |
 | `MISTID_DEV=1` | En local seulement : `http://`, cookies sans `Secure`, clé temporaire. |

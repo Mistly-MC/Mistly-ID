@@ -74,6 +74,7 @@ pub async fn lire(State(etat): State<Arc<Etat>>, entetes: HeaderMap) -> Response
         "data": s.as_ref().map(|s| &s.donnees),
         "telemetry": c.telemetrie,
         "telemetry_at": c.telemetrie_at,
+        "launcher": c.launcher.as_ref().map(|l| json!({ "version": l.version, "os": l.systeme })),
     }))
     .into_response()
 }
@@ -96,6 +97,13 @@ pub async fn envoyer(
         && c.telemetrie != Some(v)
     {
         reponse["telemetry_at"] = json!(etat.stockage.regler_telemetrie(&c.id, v));
+    }
+    // la version du launcher, affichée sur la page du compte
+    if let (Some(version), Some(systeme)) = (corps["launcher"]["version"].as_str(), corps["launcher"]["os"].as_str()) {
+        if !crate::stockage::version_valide(version) || !matches!(systeme, "Windows" | "Linux") {
+            return refus(StatusCode::BAD_REQUEST, "invalid");
+        }
+        etat.stockage.noter_launcher(&c.id, version, systeme);
     }
     if let Some(donnees) = corps.get("data").filter(|d| !d.is_null())
         && c.synchro

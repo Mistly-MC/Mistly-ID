@@ -103,6 +103,8 @@ pub async fn skin(etat: &Etat, pseudo: &str) -> Option<Arc<Skin>> {
 // ───────────── Cosmétiques ─────────────
 
 pub struct Cosmetique {
+    /// Identifiant du catalogue de mistly.cc (`misty_cape`…)
+    pub id: String,
     pub nom: String,
     /// `back`, `head`, `wings` ou `pet`
     pub place: String,
@@ -134,6 +136,7 @@ pub async fn cosmetiques(etat: &Etat, c: &Compte, pseudo: &str) -> Option<Vec<Co
             .filter_map(|x| {
                 let id = x["id"].as_str().filter(|i| i.len() <= 40 && i.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))?;
                 Some(Cosmetique {
+                    id: id.to_string(),
                     nom: texte(&x["name"], 48),
                     place: texte(&x["place"], 12),
                     debloque: debloques.contains(id),
@@ -143,6 +146,16 @@ pub async fn cosmetiques(etat: &Etat, c: &Compte, pseudo: &str) -> Option<Vec<Co
             })
             .collect(),
     )
+}
+
+/// Équipe ou retire un cosmétique du compte Minecraft `pseudo` de ce Mist ID, sur mistly.cc (qui
+/// vérifie que le compte est à ce Mist ID et qu'il a le droit de le porter). Le launcher et le jeu
+/// reprennent la tenue du site, la plus récente gagne.
+pub async fn equiper(etat: &Etat, c: &Compte, pseudo: &str, id: &str, porter: bool) -> bool {
+    let jeton = crate::oauth::jeton_acces(etat, c, "mistly-id");
+    let corps = serde_json::json!({ "name": pseudo, "id": id, "equip": porter });
+    let r = etat.http.post(format!("{}/api/mistid/outfit", etat.config.site)).bearer_auth(jeton).json(&corps).timeout(Duration::from_secs(8)).send().await;
+    r.is_ok_and(|r| r.status().is_success())
 }
 
 // ───────────── Le joueur en 3D ─────────────
@@ -204,6 +217,31 @@ fn boites(fin: bool, ancien: bool) -> Vec<Boite> {
     v
 }
 
+/// Pose assise : les jambes à l'horizontale vers l'avant (pivot aux hanches), les bras un peu en
+/// avant (pivot aux épaules). Rend le pivot (x, y, z) et l'angle autour de l'axe X.
+fn pose_assise(nom: &str, centre: (f32, f32, f32)) -> Option<((f32, f32, f32), f32)> {
+    let (x, _, z) = centre;
+    if nom.starts_with("jambe") || nom.starts_with("pantalon") {
+        Some(((x, 20.0, z), 90.0))
+    } else if nom.starts_with("bras") || nom.starts_with("manche") {
+        Some(((x, 8.0, z), 24.0))
+    } else {
+        None
+    }
+}
+
+/// Le nuage sous le joueur assis : des boîtes de couleur (centre, taille), en pixels du skin.
+type Vec3 = (f32, f32, f32);
+const NUAGE: [(Vec3, Vec3); 7] = [
+    ((0.0, 27.0, 3.0), (26.0, 6.0, 18.0)),
+    ((-11.0, 22.5, 2.0), (6.0, 3.0, 10.0)),
+    ((11.0, 23.0, 5.0), (6.0, 2.0, 8.0)),
+    ((0.0, 23.0, -5.0), (12.0, 2.0, 4.0)),
+    ((-15.0, 27.5, 4.0), (4.0, 4.0, 10.0)),
+    ((14.0, 28.0, 1.0), (4.0, 3.0, 8.0)),
+    ((2.0, 30.5, 6.0), (16.0, 2.0, 10.0)),
+];
+
 /// Les variantes du modèle : classique ou bras fins, format actuel ou ancien.
 const VARIANTES: [(&str, bool, bool); 4] = [("c", false, false), ("f", true, false), ("ca", false, true), ("fa", true, true)];
 
@@ -227,6 +265,24 @@ pub fn css() -> String {
                 t.push_str(" scaleX(-1)");
             }
             let _ = write!(s, ".j-{var} .m-{}{{transform:{t}}}", b.nom);
+            if let Some(((px, py, pz), angle)) = pose_assise(b.nom, b.centre) {
+                let mut a = format!(
+                    "translate3d({}px,{}px,{}px) rotateX({angle}deg) translate3d({}px,{}px,{}px)",
+                    px * S,
+                    (py - 16.0) * S,
+                    pz * S,
+                    (x - px) * S,
+                    (y - py) * S,
+                    (z - pz) * S
+                );
+                if b.dessus {
+                    let _ = write!(a, " scale3d({},{},{})", (l + 1.0) / l, (h + 1.0) / h, (p + 1.0) / p);
+                }
+                if b.miroir {
+                    a.push_str(" scaleX(-1)");
+                }
+                let _ = write!(s, ".assis.j-{var} .m-{}{{transform:{a}}}", b.nom);
+            }
             for (face, (fu, fv), (fl, fh), tr) in faces(&b) {
                 let _ = write!(
                     s,
@@ -242,7 +298,41 @@ pub fn css() -> String {
             }
         }
     }
+    for (i, ((x, y, z), (l, h, p))) in NUAGE.iter().enumerate() {
+        let _ = write!(s, ".nb-{i}{{transform:translate3d({}px,{}px,{}px)}}", x * S, (y - 16.0) * S, z * S);
+        let faces = [
+            ("dessus", l, p, format!("rotateX(90deg) translateZ({}px)", h / 2.0 * S)),
+            ("dessous", l, p, format!("rotateX(-90deg) translateZ({}px)", h / 2.0 * S)),
+            ("droite", p, h, format!("rotateY(-90deg) translateZ({}px)", l / 2.0 * S)),
+            ("avant", l, h, format!("translateZ({}px)", p / 2.0 * S)),
+            ("gauche", p, h, format!("rotateY(90deg) translateZ({}px)", l / 2.0 * S)),
+            ("arriere", l, h, format!("rotateY(180deg) translateZ({}px)", p / 2.0 * S)),
+        ];
+        for (face, fl, fh, tr) in faces {
+            let _ = write!(
+                s,
+                ".nb-{i} .nf-{face}{{width:{w}px;height:{hh}px;margin:{mt}px 0 0 {ml}px;transform:{tr}}}",
+                w = fl * S,
+                hh = fh * S,
+                mt = -fh / 2.0 * S,
+                ml = -fl / 2.0 * S,
+            );
+        }
+    }
     s
+}
+
+/// Le nuage en voxels, sous le joueur assis.
+fn nuage() -> Markup {
+    html! {
+        div.nuage {
+            @for i in 0..NUAGE.len() {
+                div class={ "nb nb-" (i) } {
+                    @for face in ["dessus", "dessous", "droite", "avant", "gauche", "arriere"] { div class={ "nf nf-" (face) } {} }
+                }
+            }
+        }
+    }
 }
 
 /// Le joueur en 3D, habillé de `skin` (adresse servie par Mistly ID).
@@ -250,15 +340,18 @@ pub fn joueur(url: &str, s: &Skin) -> Markup {
     let var = variante(s.fin, s.ancien);
     let liste = boites(s.fin, s.ancien);
     html! {
-        div class={ "joueur j-" (var) } aria-hidden="true" {
-            @for b in &liste {
-                div class={ "m m-" (b.nom) } {
-                    @for (face, _, _, _) in faces(b) {
-                        div class={ "f f-" (face) } { img src=(url) alt="" draggable="false"; }
+        // assis sur un nuage qui flotte
+        div.flotte aria-hidden="true" {
+            div class={ "joueur assis j-" (var) } {
+                @for b in &liste {
+                    div class={ "m m-" (b.nom) } {
+                        @for (face, _, _, _) in faces(b) {
+                            div class={ "f f-" (face) } { img src=(url) alt="" draggable="false"; }
+                        }
                     }
                 }
+                (nuage())
             }
-            div.ombre {}
         }
     }
 }
@@ -292,5 +385,8 @@ mod tests {
         assert!(css.contains(".j-f .m-bras-d{transform:translate3d(-55px"));
         assert!(css.contains(".j-c .m-tete .f-avant img{left:-80px;top:-80px}"));
         assert!(!css.contains("NaN"));
+        // assis : les jambes pivotent aux hanches, à l'horizontale
+        assert!(css.contains(".assis.j-c .m-jambe-d{transform:translate3d(-20px,40px,0px) rotateX(90deg) translate3d(0px,60px,0px)}"));
+        assert!(css.contains(".nb-0 .nf-dessus{"));
     }
 }

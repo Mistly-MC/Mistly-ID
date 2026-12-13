@@ -193,7 +193,13 @@ pub fn page(
                             }
                         }
                         textarea name="avis" rows="3" maxlength="2000" placeholder=(t(fr, "Une idée, un bug, ce que tu aimes…", "An idea, a bug, what you like…")) aria-label=(t(fr, "Ton avis", "Your feedback")) {}
-                        div.intro-actions { (retour(5)) (suivant(7, t(fr, "Suivant", "Next"))) }
+                        div.intro-actions {
+                            (retour(5))
+                            span.actions-droite {
+                                label.retour for="e7" { (t(fr, "Passer", "Skip")) }
+                                (suivant(7, t(fr, "Suivant", "Next")))
+                            }
+                        }
                     }
                     // 7 · Prêt
                     section.etape.etape-7 {
@@ -202,6 +208,9 @@ pub fn page(
                         }
                         h2.intro-titre { (t(fr, "Tout est prêt !", "You're all set!")) }
                         p.intro-texte { (t(fr, "Ouvre le Mistly Launcher et connecte ton Mist ID dans Paramètres › Compte.", "Open the Mistly Launcher and sign in to your Mist ID in Settings › Account.")) }
+                        // protocole `mistly:` enregistré par le launcher : il s'ouvre (ou montre sa fenêtre)
+                        a.bouton.ouvrir href="mistly://open" { img src="/assets/icone.png" alt="" width="20" height="20"; span { (t(fr, "Ouvrir Mistly Launcher", "Open Mistly Launcher")) } }
+                        p.intro-petit { (t(fr, "Pas encore installé ?", "Not installed yet?")) }
                         div.telechargements {
                             a.bouton.secondaire href={ (SITE) "/download/setup" } { (icone::telecharger()) span { "Windows" } }
                             a.bouton.secondaire href={ (SITE) "/download/linux" } { (icone::telecharger()) span { "Linux" } }

@@ -48,6 +48,19 @@ pub struct Etat {
     pub profil: profil::Cache,
 }
 
+/// La CSP de toutes les pages : aucun script, aucun style en ligne, aucune image ou police
+/// d'ailleurs ; les formulaires (et leurs redirections) ne vont que chez nous, chez Google et
+/// Discord (connexion), vers le launcher (127.0.0.1) et vers mistly.cc (`site`, retour exact du
+/// bug tracker après l'autorisation).
+fn csp(site: &str) -> String {
+    format!(
+        "default-src 'none'; style-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self' https://accounts.google.com https://discord.com http://127.0.0.1:* {site}; \
+         frame-ancestors 'none'; base-uri 'none'"
+    )
+}
+
+static CSP: std::sync::OnceLock<HeaderValue> = std::sync::OnceLock::new();
+
 /// En-têtes de sécurité de toutes les réponses.
 async fn securite(req: Request, next: Next) -> Response {
     let style = req.uri().path() == "/style.css" || req.uri().path().starts_with("/assets/");
@@ -55,16 +68,12 @@ async fn securite(req: Request, next: Next) -> Response {
     let skin = req.uri().path().starts_with("/account/skin/");
     let mut res = next.run(req).await;
     let h = res.headers_mut();
+    if let Some(csp) = CSP.get() {
+        h.insert("content-security-policy", csp.clone());
+    }
     let mut mettre = |nom: &'static str, valeur: &'static str| {
         h.insert(nom, HeaderValue::from_static(valeur));
     };
-    // aucun script, aucun style en ligne, aucune image ou police d'ailleurs ; les formulaires ne vont que chez nous,
-    // chez Google et Discord (connexion) et vers le launcher (127.0.0.1, après l'autorisation)
-    mettre(
-        "content-security-policy",
-        "default-src 'none'; style-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self' https://accounts.google.com https://discord.com http://127.0.0.1:*; \
-         frame-ancestors 'none'; base-uri 'none'",
-    );
     mettre("strict-transport-security", "max-age=63072000; includeSubDomains");
     mettre("x-content-type-options", "nosniff");
     mettre("x-frame-options", "DENY");
@@ -105,6 +114,8 @@ pub fn http() -> reqwest::Client {
 }
 
 pub fn routes(etat: Arc<Etat>) -> Router {
+    // `site` vient de la configuration (https, sans `/` final) : jamais d'un texte reçu
+    let _ = CSP.set(HeaderValue::from_str(&csp(&etat.config.site)).expect("CSP valide"));
     Router::new()
         .route("/", get(pages::accueil))
         .route("/style.css", get(pages::style))
@@ -135,6 +146,7 @@ pub fn routes(etat: Arc<Etat>) -> Router {
         // réglages et profils du launcher : plus que les 16 Kio des autres requêtes
         .route("/api/sync", get(synchro::lire).put(synchro::envoyer).layer(DefaultBodyLimit::max(stockage::MAX_SYNCHRO + 4096)))
         .route("/account/sync", post(synchro::regler))
+        .route("/account/cosmetic", post(pages::cosmetique))
         .route("/account/telemetry", post(synchro::telemetrie))
         .route("/account/launcher", post(synchro::launcher))
         .route("/welcome", post(intro::envoyer))

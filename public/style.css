@@ -202,6 +202,15 @@ details.rang>form+p{margin-top:-6px}
 .m{position:absolute;left:0;top:0;transform-style:preserve-3d}
 .m .f{position:absolute;left:0;top:0;overflow:hidden;backface-visibility:hidden}
 .m .f img{position:absolute;width:640px;max-width:none;image-rendering:pixelated;user-select:none;pointer-events:none}
+.flotte{transform-style:preserve-3d;animation:flotte-nuage 5s ease-in-out infinite}
+@keyframes flotte-nuage{50%{transform:translateY(-10px)}}
+.nuage,.nb{position:absolute;left:0;top:0;transform-style:preserve-3d}
+.nf{position:absolute;left:0;top:0;backface-visibility:hidden;background:#e4eafa}
+.nf-dessus{background:#f7f9ff}
+.nf-avant{background:#e3e9f8}
+.nf-arriere{background:#d9e0f3}
+.nf-droite,.nf-gauche{background:#cdd6ee}
+.nf-dessous{background:#aeb9da}
 .ombre{position:absolute;left:-80px;top:140px;width:160px;height:40px;border-radius:50%;background:radial-gradient(closest-side,rgb(0 0 0 / .6),transparent);transform:rotateX(90deg)}
 .vitrine-nom{display:inline-flex;align-items:center;gap:8px;padding:6px 8px 6px 14px;border-radius:999px;font-weight:600;font-size:13.5px;background:rgb(9 9 11 / .55);border:1px solid rgb(255 255 255 / .1);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
 
@@ -264,6 +273,14 @@ details.rang>form+p{margin-top:-6px}
 .vitrine .cosm{flex-direction:column;align-items:flex-start;gap:7px;padding:9px;background:rgb(17 17 20 / .7)}
 .vitrine .cosm-nom{font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
 .vitrine .cosm-txt{width:100%}
+.val .version{margin-left:8px;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums}
+.pilule.bug{margin-left:auto}
+.vitrine .cosmetiques form{display:contents}
+button.cosm{width:100%;font:inherit;color:inherit;text-align:left;cursor:pointer;transition:border-color .15s,transform .15s,background .15s}
+button.cosm:hover:not(:disabled){border-color:rgb(255 255 255 / .28);transform:translateY(-1px)}
+button.cosm.equipe:hover{border-color:rgb(248 113 113 / .5)}
+button.cosm:disabled{cursor:not-allowed}
+button.cosm:focus-visible{outline:2px solid #fff;outline-offset:2px}
 
 /* ── Listes déroulantes (réglages du launcher) ── */
 select{flex:1;min-width:0;height:36px;padding:0 10px;border-radius:10px;border:1px solid rgb(var(--fg-rgb) / .1);background:var(--champ);color:var(--text);font:inherit;font-size:13.5px}
@@ -327,6 +344,14 @@ select:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .option:has(input:checked) .option-ic{background:rgb(143 224 189 / .14);color:var(--ok)}
 .option:has(input:checked) .option-rond{border:5px solid var(--ok)}
 .option:has(input:focus-visible){outline:2px solid #fff;outline-offset:2px}
+/* « Pas maintenant », « Ne rien partager » : en rouge une fois choisis */
+.option:has(input[value="0"]:checked){border-color:rgb(248 113 113 / .55);background:rgb(248 113 113 / .07)}
+.option:has(input[value="0"]:checked) .option-ic{background:rgb(248 113 113 / .14);color:var(--bad)}
+.option:has(input[value="0"]:checked) .option-rond{border:5px solid var(--bad)}
+.actions-droite{display:flex;align-items:center;gap:14px}
+.bouton.ouvrir{background:linear-gradient(135deg,#dfe8ff,#fff);box-shadow:0 10px 34px rgb(142 170 240 / .35)}
+.bouton.ouvrir img{image-rendering:pixelated;border-radius:5px}
+.intro-petit{margin-top:2px;text-align:center;font-size:12.5px;color:var(--dim)}
 /* statistiques : un choix avant de continuer */
 .etape-5:not(:has(input[name=telemetrie]:checked)) .suivant{opacity:.35;pointer-events:none}
 .synchro-anim{display:flex;align-items:center;justify-content:center;gap:10px;height:64px;color:var(--muted)}
