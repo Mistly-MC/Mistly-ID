@@ -42,6 +42,8 @@ pub const MAX_PREMIUM: usize = 3;
 pub const DELAI_UTILISATEUR: u64 = 7 * 24 * 3600;
 /// Durée d'un défi de preuve Minecraft premium.
 pub const DUREE_DEFI: u64 = 120;
+/// Taille maximale des données synchronisées d'un compte (réglages et profils du launcher).
+pub const MAX_SYNCHRO: usize = 40 * 1024;
 /// Noms d'utilisateur que personne ne peut prendre (ils feraient croire à un compte officiel).
 const RESERVES: [&str; 22] = [
     "admin",
@@ -142,6 +144,29 @@ pub struct Compte {
     /// Comptes Minecraft premium, prouvés par le launcher (Mojang `hasJoined`).
     #[serde(default)]
     pub premium: Vec<Premium>,
+    /// Introduction (premier passage sur id.mistly.cc) terminée ou passée.
+    #[serde(default)]
+    pub intro: bool,
+    /// Synchronisation du launcher activée par le joueur.
+    #[serde(default)]
+    pub synchro: bool,
+    /// Statistiques anonymes du launcher : None pas encore choisi.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telemetrie: Option<bool>,
+    /// Date du dernier choix de `telemetrie` (le launcher garde le plus récent).
+    #[serde(default)]
+    pub telemetrie_at: u64,
+}
+
+/// Les données synchronisées d'un compte (`synchro/<id>.json`) : le launcher en décide le contenu
+/// (`{ "v": 1, "reglages": {…}, "profils": […] }`), Mistly ID n'en modifie que quelques réglages
+/// depuis le panel.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Synchro {
+    pub maj: u64,
+    #[serde(default)]
+    pub appareil: String,
+    pub donnees: serde_json::Value,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -156,7 +181,8 @@ pub struct Premium {
 /// deux de suite), et pas réservé.
 pub fn utilisateur_valide(u: &str) -> bool {
     (3..=20).contains(&u.len())
-        && u.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.')
+        && u.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.')
         && !u.starts_with('.')
         && !u.ends_with('.')
         && !u.contains("..")
@@ -338,9 +364,18 @@ impl Stockage {
         let p: Persistant = lire(&dossier.join("comptes.json"));
         let bannis: BTreeSet<String> = lire(&dossier.join("bannis.json"));
         let jetons: HashMap<String, Rafraichissement> = lire(&dossier.join("jetons.json"));
-        let mut d = Donnees { comptes: p.comptes, bannis, jetons, ..Default::default() };
+        let mut d = Donnees {
+            comptes: p.comptes,
+            bannis,
+            jetons,
+            ..Default::default()
+        };
         d.reindexer();
-        let s = Self { dossier, donnees: Mutex::new(d), memoire: Mutex::new(Memoire::default()) };
+        let s = Self {
+            dossier,
+            donnees: Mutex::new(d),
+            memoire: Mutex::new(Memoire::default()),
+        };
         s.migrer();
         s
     }
@@ -358,7 +393,11 @@ impl Stockage {
             if propre == c.nom && !manque {
                 continue;
             }
-            let u = if manque { Some(d.proposer_utilisateur(&propre)) } else { None };
+            let u = if manque {
+                Some(d.proposer_utilisateur(&propre))
+            } else {
+                None
+            };
             let c = d.comptes.get_mut(&id).unwrap();
             if !propre.is_empty() {
                 c.nom = propre;
@@ -383,14 +422,109 @@ impl Stockage {
     fn sauver_comptes(&self, d: &Donnees) {
         let p = serde_json::json!({ "comptes": d.comptes });
         ecrire(&self.dossier.join("comptes.json"), p.to_string().as_bytes());
-        ecrire(&self.dossier.join("bannis.json"), serde_json::to_vec(&d.bannis).unwrap_or_default().as_slice());
+        ecrire(
+            &self.dossier.join("bannis.json"),
+            serde_json::to_vec(&d.bannis).unwrap_or_default().as_slice(),
+        );
     }
 
     fn sauver_jetons(&self, d: &Donnees) {
-        ecrire(&self.dossier.join("jetons.json"), serde_json::to_vec(&d.jetons).unwrap_or_default().as_slice());
+        ecrire(
+            &self.dossier.join("jetons.json"),
+            serde_json::to_vec(&d.jetons).unwrap_or_default().as_slice(),
+        );
     }
 
     // ───────────── Comptes ─────────────
+
+    // ───────────── Introduction et synchronisation ─────────────
+
+    fn modifier_compte(&self, compte: &str, f: impl FnOnce(&mut Compte)) -> Result<(), Refus> {
+        let mut d = self.donnees.lock().unwrap();
+        f(d.comptes.get_mut(compte).ok_or(Refus::Inconnu)?);
+        self.sauver_comptes(&d);
+        Ok(())
+    }
+
+    pub fn finir_intro(&self, compte: &str) {
+        let _ = self.modifier_compte(compte, |c| c.intro = true);
+    }
+
+    /// Statistiques anonymes du launcher, choisies sur le panel ou dans le launcher.
+    pub fn regler_telemetrie(&self, compte: &str, valeur: bool) -> u64 {
+        let t = maintenant();
+        let _ = self.modifier_compte(compte, |c| {
+            c.telemetrie = Some(valeur);
+            c.telemetrie_at = t;
+        });
+        t
+    }
+
+    fn chemin_synchro(&self, compte: &str) -> Option<PathBuf> {
+        // identifiant tiré au hasard (base64url) : jamais de chemin venu d'ailleurs
+        let sur = !compte.is_empty()
+            && compte.len() <= 64
+            && compte
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        sur.then(|| self.dossier.join("synchro").join(format!("{compte}.json")))
+    }
+
+    /// Active ou coupe la synchronisation. Coupée : les données gardées sont effacées.
+    pub fn regler_synchro(&self, compte: &str, actif: bool) {
+        let _ = self.modifier_compte(compte, |c| c.synchro = actif);
+        if !actif && let Some(p) = self.chemin_synchro(compte) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    pub fn lire_synchro(&self, compte: &str) -> Option<Synchro> {
+        let texte = std::fs::read(self.chemin_synchro(compte)?).ok()?;
+        serde_json::from_slice(&texte).ok()
+    }
+
+    /// Garde les données envoyées par le launcher (synchronisation activée seulement). Rend la date.
+    pub fn ecrire_synchro(
+        &self,
+        compte: &str,
+        donnees: serde_json::Value,
+        appareil: &str,
+    ) -> Option<u64> {
+        let actif = self.compte(compte).is_some_and(|c| c.synchro);
+        let chemin = self.chemin_synchro(compte)?;
+        if !actif || !donnees.is_object() {
+            return None;
+        }
+        let _ = std::fs::create_dir_all(chemin.parent()?);
+        let s = Synchro {
+            maj: maintenant(),
+            appareil: nettoyer(appareil, 24),
+            donnees,
+        };
+        let texte = serde_json::to_vec(&s).ok()?;
+        if texte.len() > MAX_SYNCHRO + 256 {
+            return None;
+        }
+        ecrire(&chemin, &texte);
+        Some(s.maj)
+    }
+
+    /// Change un réglage du launcher depuis le panel : il l'appliquera à sa prochaine synchro.
+    pub fn regler_launcher(&self, compte: &str, cle: &str, valeur: serde_json::Value) -> bool {
+        let Some(mut s) = self.lire_synchro(compte) else {
+            return false;
+        };
+        let Some(r) = s
+            .donnees
+            .get_mut("reglages")
+            .and_then(|r| r.as_object_mut())
+        else {
+            return false;
+        };
+        r.insert(cle.to_string(), valeur);
+        self.ecrire_synchro(compte, s.donnees, "id.mistly.cc")
+            .is_some()
+    }
 
     pub fn compte(&self, id: &str) -> Option<Compte> {
         self.donnees.lock().unwrap().comptes.get(id).cloned()
@@ -398,7 +532,10 @@ impl Stockage {
 
     pub fn par_pseudo(&self, pseudo: &str) -> Option<Compte> {
         let d = self.donnees.lock().unwrap();
-        d.index_pseudos.get(&pseudo.to_ascii_lowercase()).and_then(|id| d.comptes.get(id)).cloned()
+        d.index_pseudos
+            .get(&pseudo.to_ascii_lowercase())
+            .and_then(|id| d.comptes.get(id))
+            .cloned()
     }
 
     pub fn nombre(&self) -> usize {
@@ -408,7 +545,13 @@ impl Stockage {
     /// Le compte lié à cet identifiant Google ou Discord, sinon un nouveau compte. Refusé si
     /// l'identifiant appartient à un compte banni, même supprimé depuis.
     /// Rend aussi `true` si le compte vient d'être créé.
-    pub fn connexion(&self, f: Fournisseur, id_externe: &str, nom: &str, creation_permise: bool) -> Result<(Compte, bool), Refus> {
+    pub fn connexion(
+        &self,
+        f: Fournisseur,
+        id_externe: &str,
+        nom: &str,
+        creation_permise: bool,
+    ) -> Result<(Compte, bool), Refus> {
         let mut d = self.donnees.lock().unwrap();
         let cle = cle_lien(f, id_externe);
         if d.bannis.contains(&empreinte(&cle)) {
@@ -416,7 +559,11 @@ impl Stockage {
         }
         if let Some(id) = d.index_liens.get(&cle) {
             let c = d.comptes.get(id).cloned().ok_or(Refus::Inconnu)?;
-            return if c.banni.is_some() { Err(Refus::Banni) } else { Ok((c, false)) };
+            return if c.banni.is_some() {
+                Err(Refus::Banni)
+            } else {
+                Ok((c, false))
+            };
         }
         if d.comptes.len() >= MAX_COMPTES || !creation_permise {
             return Err(Refus::Plein);
@@ -425,7 +572,11 @@ impl Stockage {
         let utilisateur = d.proposer_utilisateur(&nom);
         let mut c = Compte {
             id: aleatoire(16),
-            nom: if nom.is_empty() { format!("Joueur {}", aleatoire(3)) } else { nom },
+            nom: if nom.is_empty() {
+                format!("Joueur {}", aleatoire(3))
+            } else {
+                nom
+            },
             cree: maintenant(),
             google: None,
             discord: None,
@@ -434,10 +585,15 @@ impl Stockage {
             utilisateur,
             utilisateur_change: 0,
             premium: Vec::new(),
+            intro: false,
+            synchro: false,
+            telemetrie: None,
+            telemetrie_at: 0,
         };
         *c.lien_mut(f) = Some(id_externe.to_string());
         d.index_liens.insert(cle, c.id.clone());
-        d.index_utilisateurs.insert(c.utilisateur.clone(), c.id.clone());
+        d.index_utilisateurs
+            .insert(c.utilisateur.clone(), c.id.clone());
         d.comptes.insert(c.id.clone(), c.clone());
         self.sauver_comptes(&d);
         Ok((c, true))
@@ -465,7 +621,10 @@ impl Stockage {
     pub fn delier(&self, compte: &str, f: Fournisseur) -> Result<(), Refus> {
         let mut d = self.donnees.lock().unwrap();
         let c = d.comptes.get_mut(compte).ok_or(Refus::Inconnu)?;
-        let liens = Fournisseur::TOUS.iter().filter(|x| c.lien(**x).is_some()).count();
+        let liens = Fournisseur::TOUS
+            .iter()
+            .filter(|x| c.lien(**x).is_some())
+            .count();
         if liens <= 1 {
             return Err(Refus::DernierLien);
         }
@@ -515,7 +674,10 @@ impl Stockage {
     /// Le compte de ce nom d'utilisateur.
     pub fn par_utilisateur(&self, u: &str) -> Option<Compte> {
         let d = self.donnees.lock().unwrap();
-        d.index_utilisateurs.get(&u.trim_start_matches('@').to_ascii_lowercase()).and_then(|id| d.comptes.get(id)).cloned()
+        d.index_utilisateurs
+            .get(&u.trim_start_matches('@').to_ascii_lowercase())
+            .and_then(|id| d.comptes.get(id))
+            .cloned()
     }
 
     // ───────────── Minecraft premium ─────────────
@@ -526,11 +688,14 @@ impl Stockage {
         let mut m = self.memoire.lock().unwrap();
         let t = maintenant();
         m.defis.retain(|_, (_, e)| *e > t);
-        if m.defis.len() >= MAX_EN_MEMOIRE || m.defis.values().filter(|(c, _)| c == compte).count() >= 5 {
+        if m.defis.len() >= MAX_EN_MEMOIRE
+            || m.defis.values().filter(|(c, _)| c == compte).count() >= 5
+        {
             return None;
         }
         let defi = hex(&octets(20));
-        m.defis.insert(defi.clone(), (compte.to_string(), t + DUREE_DEFI));
+        m.defis
+            .insert(defi.clone(), (compte.to_string(), t + DUREE_DEFI));
         Some(defi)
     }
 
@@ -560,7 +725,11 @@ impl Stockage {
             if c.premium.len() >= MAX_PREMIUM {
                 return Err(Refus::TropDePseudos);
             }
-            c.premium.push(Premium { nom: nom.to_string(), uuid: uuid.to_string(), lie: maintenant() });
+            c.premium.push(Premium {
+                nom: nom.to_string(),
+                uuid: uuid.to_string(),
+                lie: maintenant(),
+            });
             d.index_premium.insert(uuid.to_string(), compte.to_string());
         }
         self.sauver_comptes(&d);
@@ -629,14 +798,23 @@ impl Stockage {
         self.sauver_comptes(&d);
         self.sauver_jetons(&d);
         drop(d);
+        if let Some(p) = self.chemin_synchro(compte) {
+            let _ = std::fs::remove_file(p);
+        }
         self.fermer_sessions(compte, None);
     }
 
     pub fn bannir(&self, compte: &str, raison: &str) -> Result<(), Refus> {
         let mut d = self.donnees.lock().unwrap();
         let c = d.comptes.get_mut(compte).ok_or(Refus::Inconnu)?;
-        c.banni = Some(Ban { raison: raison.to_string(), date: maintenant() });
-        let liens: Vec<String> = Fournisseur::TOUS.iter().filter_map(|f| c.lien(*f).map(|id| empreinte(&cle_lien(*f, id)))).collect();
+        c.banni = Some(Ban {
+            raison: raison.to_string(),
+            date: maintenant(),
+        });
+        let liens: Vec<String> = Fournisseur::TOUS
+            .iter()
+            .filter_map(|f| c.lien(*f).map(|id| empreinte(&cle_lien(*f, id))))
+            .collect();
         d.bannis.extend(liens);
         d.jetons.retain(|_, j| j.compte != compte);
         self.sauver_comptes(&d);
@@ -650,7 +828,10 @@ impl Stockage {
         let mut d = self.donnees.lock().unwrap();
         let c = d.comptes.get_mut(compte).ok_or(Refus::Inconnu)?;
         c.banni = None;
-        let liens: Vec<String> = Fournisseur::TOUS.iter().filter_map(|f| c.lien(*f).map(|id| empreinte(&cle_lien(*f, id)))).collect();
+        let liens: Vec<String> = Fournisseur::TOUS
+            .iter()
+            .filter_map(|f| c.lien(*f).map(|id| empreinte(&cle_lien(*f, id))))
+            .collect();
         for l in liens {
             d.bannis.remove(&l);
         }
@@ -671,16 +852,31 @@ impl Stockage {
             }
         }
         // au-delà de 10 connexions pour un compte, les plus anciennes partent
-        let mut familles: Vec<(String, u64)> = d.jetons.values().filter(|j| j.compte == compte && !j.remplace).map(|j| (j.famille.clone(), j.expire)).collect();
+        let mut familles: Vec<(String, u64)> = d
+            .jetons
+            .values()
+            .filter(|j| j.compte == compte && !j.remplace)
+            .map(|j| (j.famille.clone(), j.expire))
+            .collect();
         if famille.is_none() && familles.len() >= MAX_JETONS_PAR_COMPTE {
             familles.sort_by_key(|f| f.1);
-            let trop: BTreeSet<String> = familles.iter().take(familles.len() + 1 - MAX_JETONS_PAR_COMPTE).map(|f| f.0.clone()).collect();
+            let trop: BTreeSet<String> = familles
+                .iter()
+                .take(familles.len() + 1 - MAX_JETONS_PAR_COMPTE)
+                .map(|f| f.0.clone())
+                .collect();
             d.jetons.retain(|_, j| !trop.contains(&j.famille));
         }
         let jeton = aleatoire(32);
         d.jetons.insert(
             empreinte(&jeton),
-            Rafraichissement { compte: compte.to_string(), client: client.to_string(), famille: famille.unwrap_or_else(|| aleatoire(12)), expire: t + DUREE_RAFRAICHISSEMENT, remplace: false },
+            Rafraichissement {
+                compte: compte.to_string(),
+                client: client.to_string(),
+                famille: famille.unwrap_or_else(|| aleatoire(12)),
+                expire: t + DUREE_RAFRAICHISSEMENT,
+                remplace: false,
+            },
         );
         self.sauver_jetons(&d);
         Some(jeton)
@@ -737,7 +933,11 @@ impl Stockage {
         let t = maintenant();
         let d = self.donnees.lock().unwrap();
         let mut n = std::collections::BTreeMap::<String, usize>::new();
-        for j in d.jetons.values().filter(|j| j.compte == compte && !j.remplace && j.expire > t) {
+        for j in d
+            .jetons
+            .values()
+            .filter(|j| j.compte == compte && !j.remplace && j.expire > t)
+        {
             *n.entry(j.client.clone()).or_default() += 1;
         }
         n.into_iter().collect()
@@ -746,14 +946,18 @@ impl Stockage {
     pub fn connexions_actives(&self, compte: &str) -> usize {
         let t = maintenant();
         let d = self.donnees.lock().unwrap();
-        d.jetons.values().filter(|j| j.compte == compte && !j.remplace && j.expire > t).count()
+        d.jetons
+            .values()
+            .filter(|j| j.compte == compte && !j.remplace && j.expire > t)
+            .count()
     }
 
     // ───────────── Mémoire : sessions, codes, connexions en cours ─────────────
 
     fn place(m: &mut Memoire) -> bool {
         let t = maintenant();
-        let total = |m: &Memoire| m.sessions.len() + m.codes.len() + m.connexions.len() + m.demandes.len();
+        let total =
+            |m: &Memoire| m.sessions.len() + m.codes.len() + m.connexions.len() + m.demandes.len();
         if total(m) >= MAX_EN_MEMOIRE {
             m.sessions.retain(|_, s| s.expire > t);
             m.codes.retain(|_, c| c.expire > t);
@@ -770,7 +974,14 @@ impl Stockage {
             return None;
         }
         let s = aleatoire(32);
-        m.sessions.insert(empreinte(&s), SessionWeb { compte: compte.to_string(), csrf: aleatoire(24), expire: maintenant() + DUREE_SESSION });
+        m.sessions.insert(
+            empreinte(&s),
+            SessionWeb {
+                compte: compte.to_string(),
+                csrf: aleatoire(24),
+                expire: maintenant() + DUREE_SESSION,
+            },
+        );
         Some(s)
     }
 
@@ -781,7 +992,10 @@ impl Stockage {
         }
         let (compte, csrf) = {
             let m = self.memoire.lock().unwrap();
-            let x = m.sessions.get(&empreinte(s)).filter(|x| x.expire > maintenant())?;
+            let x = m
+                .sessions
+                .get(&empreinte(s))
+                .filter(|x| x.expire > maintenant())?;
             (x.compte.clone(), x.csrf.clone())
         };
         let c = self.compte(&compte).filter(|c| c.banni.is_none())?;
@@ -794,7 +1008,11 @@ impl Stockage {
 
     fn fermer_sessions(&self, compte: &str, garder: Option<&str>) {
         let garder = garder.map(empreinte);
-        self.memoire.lock().unwrap().sessions.retain(|k, s| s.compte != compte || Some(k) == garder.as_ref());
+        self.memoire
+            .lock()
+            .unwrap()
+            .sessions
+            .retain(|k, s| s.compte != compte || Some(k) == garder.as_ref());
     }
 
     pub fn nouveau_code(&self, code: Code) -> Option<String> {
@@ -812,18 +1030,39 @@ impl Stockage {
         if !crate::outils::forme_jeton(c) {
             return None;
         }
-        self.memoire.lock().unwrap().codes.remove(&empreinte(c)).filter(|x| x.expire > maintenant())
+        self.memoire
+            .lock()
+            .unwrap()
+            .codes
+            .remove(&empreinte(c))
+            .filter(|x| x.expire > maintenant())
     }
 
     /// Commence une connexion chez Google ou Discord : rend (état, valeur du cookie de lien).
-    pub fn commencer_connexion(&self, fournisseur: Fournisseur, verifieur: String, nonce: String, but: But) -> Option<(String, String)> {
+    pub fn commencer_connexion(
+        &self,
+        fournisseur: Fournisseur,
+        verifieur: String,
+        nonce: String,
+        but: But,
+    ) -> Option<(String, String)> {
         let mut m = self.memoire.lock().unwrap();
         if !Self::place(&mut m) {
             return None;
         }
         let etat = aleatoire(24);
         let lien = aleatoire(24);
-        m.connexions.insert(empreinte(&etat), ConnexionEnCours { fournisseur, verifieur, nonce, lien: empreinte(&lien), but, expire: maintenant() + DUREE_CONNEXION });
+        m.connexions.insert(
+            empreinte(&etat),
+            ConnexionEnCours {
+                fournisseur,
+                verifieur,
+                nonce,
+                lien: empreinte(&lien),
+                but,
+                expire: maintenant() + DUREE_CONNEXION,
+            },
+        );
         Some((etat, lien))
     }
 
@@ -832,7 +1071,12 @@ impl Stockage {
         if !crate::outils::forme_jeton(etat) || !crate::outils::forme_jeton(lien) {
             return None;
         }
-        let c = self.memoire.lock().unwrap().connexions.remove(&empreinte(etat))?;
+        let c = self
+            .memoire
+            .lock()
+            .unwrap()
+            .connexions
+            .remove(&empreinte(etat))?;
         (c.expire > maintenant() && crate::outils::egal(&c.lien, &empreinte(lien))).then_some(c)
     }
 
@@ -847,11 +1091,22 @@ impl Stockage {
     }
 
     pub fn demande(&self, id: &str) -> Option<Demande> {
-        self.memoire.lock().unwrap().demandes.get(id).filter(|d| d.expire > maintenant()).cloned()
+        self.memoire
+            .lock()
+            .unwrap()
+            .demandes
+            .get(id)
+            .filter(|d| d.expire > maintenant())
+            .cloned()
     }
 
     pub fn prendre_demande(&self, id: &str) -> Option<Demande> {
-        self.memoire.lock().unwrap().demandes.remove(id).filter(|d| d.expire > maintenant())
+        self.memoire
+            .lock()
+            .unwrap()
+            .demandes
+            .remove(id)
+            .filter(|d| d.expire > maintenant())
     }
 
     /// Ménage régulier de ce qui a expiré.
@@ -877,7 +1132,17 @@ impl Donnees {
     /// Un nom d'utilisateur libre, tiré du nom affiché (`Alex Dupont` → `alexdupont`), sinon
     /// avec des chiffres au bout.
     fn proposer_utilisateur(&self, nom: &str) -> String {
-        let mut base: String = nom.chars().filter_map(|c| if c.is_ascii_alphanumeric() || c == '_' { Some(c.to_ascii_lowercase()) } else { None }).take(15).collect();
+        let mut base: String = nom
+            .chars()
+            .filter_map(|c| {
+                if c.is_ascii_alphanumeric() || c == '_' {
+                    Some(c.to_ascii_lowercase())
+                } else {
+                    None
+                }
+            })
+            .take(15)
+            .collect();
         if base.len() < 3 {
             base = "joueur".into();
         }
@@ -902,7 +1167,8 @@ impl Donnees {
         self.index_premium.clear();
         for c in self.comptes.values() {
             if !c.utilisateur.is_empty() {
-                self.index_utilisateurs.insert(c.utilisateur.clone(), c.id.clone());
+                self.index_utilisateurs
+                    .insert(c.utilisateur.clone(), c.id.clone());
             }
             for p in &c.premium {
                 self.index_premium.insert(p.uuid.clone(), c.id.clone());
@@ -913,7 +1179,8 @@ impl Donnees {
                 }
             }
             for p in &c.pseudos {
-                self.index_pseudos.insert(p.to_ascii_lowercase(), c.id.clone());
+                self.index_pseudos
+                    .insert(p.to_ascii_lowercase(), c.id.clone());
             }
         }
     }
@@ -926,14 +1193,26 @@ mod tests {
     #[test]
     fn connexion_puis_meme_compte() {
         let (s, dossier) = Stockage::temporaire();
-        let a = s.connexion(Fournisseur::Discord, "123", "Alex", true).unwrap().0;
-        let b = s.connexion(Fournisseur::Discord, "123", "Autre nom", true).unwrap().0;
+        let a = s
+            .connexion(Fournisseur::Discord, "123", "Alex", true)
+            .unwrap()
+            .0;
+        let b = s
+            .connexion(Fournisseur::Discord, "123", "Autre nom", true)
+            .unwrap()
+            .0;
         assert_eq!(a.id, b.id);
         let c = s.connexion(Fournisseur::Google, "123", "", true).unwrap().0;
         assert_ne!(a.id, c.id);
         // relu depuis le disque
         let s2 = Stockage::ouvrir(dossier.clone());
-        assert_eq!(s2.connexion(Fournisseur::Discord, "123", "", true).unwrap().0.id, a.id);
+        assert_eq!(
+            s2.connexion(Fournisseur::Discord, "123", "", true)
+                .unwrap()
+                .0
+                .id,
+            a.id
+        );
         let _ = std::fs::remove_dir_all(dossier);
     }
 
@@ -946,9 +1225,18 @@ mod tests {
         assert_eq!(s.lier(&a.id, Fournisseur::Google, "g"), Err(Refus::DejaLie));
         assert_eq!(s.lier(&a.id, Fournisseur::Google, "g2"), Ok(()));
         // le dernier lien ne se retire pas
-        assert_eq!(s.delier(&b.id, Fournisseur::Google), Err(Refus::DernierLien));
+        assert_eq!(
+            s.delier(&b.id, Fournisseur::Google),
+            Err(Refus::DernierLien)
+        );
         assert_eq!(s.delier(&a.id, Fournisseur::Discord), Ok(()));
-        assert_eq!(s.connexion(Fournisseur::Google, "g2", "", true).unwrap().0.id, a.id);
+        assert_eq!(
+            s.connexion(Fournisseur::Google, "g2", "", true)
+                .unwrap()
+                .0
+                .id,
+            a.id
+        );
         let _ = std::fs::remove_dir_all(dossier);
     }
 
@@ -963,7 +1251,10 @@ mod tests {
         assert_eq!(s.ajouter_pseudo(&a.id, "x"), Err(Refus::PseudoInvalide));
         s.ajouter_pseudo(&a.id, "Steve_2").unwrap();
         s.ajouter_pseudo(&a.id, "Steve_3").unwrap();
-        assert_eq!(s.ajouter_pseudo(&a.id, "Steve_4"), Err(Refus::TropDePseudos));
+        assert_eq!(
+            s.ajouter_pseudo(&a.id, "Steve_4"),
+            Err(Refus::TropDePseudos)
+        );
         s.retirer_pseudo(&a.id, "STEVE_1").unwrap();
         assert_eq!(s.ajouter_pseudo(&b.id, "Steve_1"), Ok(()));
         let _ = std::fs::remove_dir_all(dossier);
@@ -995,17 +1286,33 @@ mod tests {
         s.bannir(&a.id, "triche").unwrap();
         assert!(s.echanger(&j, "mistly-launcher").is_none());
         assert!(s.session(&session).is_none());
-        assert_eq!(s.connexion(Fournisseur::Discord, "1", "", true).unwrap_err(), Refus::Banni);
+        assert_eq!(
+            s.connexion(Fournisseur::Discord, "1", "", true)
+                .unwrap_err(),
+            Refus::Banni
+        );
         // supprimé : on ne revient pas pour autant avec le même Discord
         s.supprimer(&a.id);
-        assert_eq!(s.connexion(Fournisseur::Discord, "1", "", true).unwrap_err(), Refus::Banni);
+        assert_eq!(
+            s.connexion(Fournisseur::Discord, "1", "", true)
+                .unwrap_err(),
+            Refus::Banni
+        );
         let _ = std::fs::remove_dir_all(dossier);
     }
 
     #[test]
     fn codes_a_usage_unique() {
         let (s, dossier) = Stockage::temporaire();
-        let c = s.nouveau_code(Code { compte: "a".into(), client: "c".into(), redirection: "r".into(), defi: "d".into(), expire: maintenant() + 60 }).unwrap();
+        let c = s
+            .nouveau_code(Code {
+                compte: "a".into(),
+                client: "c".into(),
+                redirection: "r".into(),
+                defi: "d".into(),
+                expire: maintenant() + 60,
+            })
+            .unwrap();
         assert!(s.prendre_code(&c).is_some());
         assert!(s.prendre_code(&c).is_none());
         let _ = std::fs::remove_dir_all(dossier);
@@ -1014,11 +1321,25 @@ mod tests {
     #[test]
     fn connexion_liee_au_navigateur() {
         let (s, dossier) = Stockage::temporaire();
-        let (etat, lien) = s.commencer_connexion(Fournisseur::Discord, "v".into(), "n".into(), But::Connexion { demande: None }).unwrap();
+        let (etat, lien) = s
+            .commencer_connexion(
+                Fournisseur::Discord,
+                "v".into(),
+                "n".into(),
+                But::Connexion { demande: None },
+            )
+            .unwrap();
         // un autre navigateur (autre cookie) : refusé, et l'état ne sert plus
         assert!(s.finir_connexion(&etat, &aleatoire(24)).is_none());
         assert!(s.finir_connexion(&etat, &lien).is_none());
-        let (etat, lien) = s.commencer_connexion(Fournisseur::Discord, "v".into(), "n".into(), But::Connexion { demande: None }).unwrap();
+        let (etat, lien) = s
+            .commencer_connexion(
+                Fournisseur::Discord,
+                "v".into(),
+                "n".into(),
+                But::Connexion { demande: None },
+            )
+            .unwrap();
         assert!(s.finir_connexion(&etat, &lien).is_some());
         let _ = std::fs::remove_dir_all(dossier);
     }
@@ -1026,22 +1347,51 @@ mod tests {
     #[test]
     fn noms_d_utilisateur() {
         let (s, dossier) = Stockage::temporaire();
-        let (a, _) = s.connexion(Fournisseur::Discord, "1", "Alex Dupont", true).unwrap();
-        let (b, _) = s.connexion(Fournisseur::Discord, "2", "Alex Dupont", true).unwrap();
+        let (a, _) = s
+            .connexion(Fournisseur::Discord, "1", "Alex Dupont", true)
+            .unwrap();
+        let (b, _) = s
+            .connexion(Fournisseur::Discord, "2", "Alex Dupont", true)
+            .unwrap();
         // tiré du nom affiché, unique
         assert_eq!(a.utilisateur, "alexdupont");
         assert!(b.utilisateur.starts_with("alexdupont") && b.utilisateur != a.utilisateur);
         // invalide, réservé, déjà pris
-        for faux in ["ab", "al ex", ".alex", "alex.", "a..b", "admin", "_mistly_", "trop_long_pour_un_nom_x"] {
-            assert_eq!(s.changer_utilisateur(&a.id, faux), Err(Refus::UtilisateurInvalide), "{faux}");
+        for faux in [
+            "ab",
+            "al ex",
+            ".alex",
+            "alex.",
+            "a..b",
+            "admin",
+            "_mistly_",
+            "trop_long_pour_un_nom_x",
+        ] {
+            assert_eq!(
+                s.changer_utilisateur(&a.id, faux),
+                Err(Refus::UtilisateurInvalide),
+                "{faux}"
+            );
         }
-        assert_eq!(s.changer_utilisateur(&a.id, &b.utilisateur), Err(Refus::UtilisateurPris));
+        assert_eq!(
+            s.changer_utilisateur(&a.id, &b.utilisateur),
+            Err(Refus::UtilisateurPris)
+        );
         // le premier changement est libre (avec ou sans @, en majuscules), le suivant attend 7 jours
         s.changer_utilisateur(&a.id, "@Ender.Mythex").unwrap();
         assert_eq!(s.par_utilisateur("ender.mythex").unwrap().id, a.id);
-        assert_eq!(s.changer_utilisateur(&a.id, "autre_nom"), Err(Refus::TropTot));
+        assert_eq!(
+            s.changer_utilisateur(&a.id, "autre_nom"),
+            Err(Refus::TropTot)
+        );
         // l'ancien nom est libéré
-        s.donnees.lock().unwrap().comptes.get_mut(&b.id).unwrap().utilisateur_change = 0;
+        s.donnees
+            .lock()
+            .unwrap()
+            .comptes
+            .get_mut(&b.id)
+            .unwrap()
+            .utilisateur_change = 0;
         s.changer_utilisateur(&b.id, "alexdupont").unwrap();
         // gardé après réouverture
         drop(s);
@@ -1089,9 +1439,17 @@ mod tests {
         assert_eq!(s.compte(&a.id).unwrap().premium.len(), 1);
         assert_eq!(s.compte(&a.id).unwrap().premium[0].nom, "Notch2");
         for i in 0..2 {
-            s.lier_premium(&a.id, "X", &format!("00000000-0000-4000-8000-00000000000{i}")).unwrap();
+            s.lier_premium(
+                &a.id,
+                "X",
+                &format!("00000000-0000-4000-8000-00000000000{i}"),
+            )
+            .unwrap();
         }
-        assert_eq!(s.lier_premium(&a.id, "Y", "00000000-0000-4000-8000-000000000009"), Err(Refus::TropDePseudos));
+        assert_eq!(
+            s.lier_premium(&a.id, "Y", "00000000-0000-4000-8000-000000000009"),
+            Err(Refus::TropDePseudos)
+        );
         // retiré : libre pour un autre Mist ID
         s.retirer_premium(&a.id, notch).unwrap();
         s.lier_premium(&b.id, "Notch", notch).unwrap();

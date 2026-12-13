@@ -35,20 +35,42 @@ fn etat() -> (Arc<Etat>, std::path::PathBuf) {
         dossier: dossier.clone(),
         site: "https://site.invalid".into(),
         google: None,
-        discord: Some(config::Fournisseur { client_id: "cid".into(), secret: "s".into() }),
+        discord: Some(config::Fournisseur {
+            client_id: "cid".into(),
+            secret: "s".into(),
+        }),
         admin: Some("x".repeat(40)),
         dev: false,
     };
     let cle = cle::Cle::depuis_graine(&cle::Cle::nouvelle_graine()).unwrap();
-    (Arc::new(Etat { config, stockage, cle, http: crate::http(), debit: debit::Debit::default(), profil: Default::default() }), dossier)
+    (
+        Arc::new(Etat {
+            config,
+            stockage,
+            cle,
+            http: crate::http(),
+            debit: debit::Debit::default(),
+            profil: Default::default(),
+        }),
+        dossier,
+    )
 }
 
-async fn envoyer(etat: &Arc<Etat>, req: Request<Body>) -> (StatusCode, axum::http::HeaderMap, String) {
+async fn envoyer(
+    etat: &Arc<Etat>,
+    req: Request<Body>,
+) -> (StatusCode, axum::http::HeaderMap, String) {
     let res = crate::routes(etat.clone()).oneshot(req).await.unwrap();
     let statut = res.status();
     let entetes = res.headers().clone();
-    let corps = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
-    (statut, entetes, String::from_utf8_lossy(&corps).into_owned())
+    let corps = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (
+        statut,
+        entetes,
+        String::from_utf8_lossy(&corps).into_owned(),
+    )
 }
 
 fn get(chemin: &str, cookie: Option<&str>) -> Request<Body> {
@@ -60,7 +82,8 @@ fn get(chemin: &str, cookie: Option<&str>) -> Request<Body> {
 }
 
 fn post(chemin: &str, corps: &str, cookie: Option<&str>, origine: Option<&str>) -> Request<Body> {
-    let mut r = Request::post(chemin).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    let mut r =
+        Request::post(chemin).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
     if let Some(c) = cookie {
         r = r.header(header::COOKIE, c);
     }
@@ -71,24 +94,37 @@ fn post(chemin: &str, corps: &str, cookie: Option<&str>, origine: Option<&str>) 
 }
 
 fn lieu(h: &axum::http::HeaderMap) -> String {
-    h.get(header::LOCATION).unwrap().to_str().unwrap().to_string()
+    h.get(header::LOCATION)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string()
 }
 
 fn parametre(url: &str, nom: &str) -> Option<String> {
-    url.split_once('?')?.1.split('&').find_map(|p| p.strip_prefix(&format!("{nom}=")).map(str::to_string))
+    url.split_once('?')?
+        .1
+        .split('&')
+        .find_map(|p| p.strip_prefix(&format!("{nom}=")).map(str::to_string))
 }
 
 #[tokio::test]
 async fn parcours_du_launcher() {
     let (etat, dossier) = etat();
-    let (compte, _) = etat.stockage.connexion(Fournisseur::Discord, "42", "Alex", true).unwrap();
+    let (compte, _) = etat
+        .stockage
+        .connexion(Fournisseur::Discord, "42", "Alex", true)
+        .unwrap();
     etat.stockage.ajouter_pseudo(&compte.id, "Alex_hl").unwrap();
     let session = etat.stockage.ouvrir_session(&compte.id).unwrap();
     let (_, csrf) = etat.stockage.session(&session).unwrap();
     let cookie = format!("__Host-mistid={session}");
 
     // 1. autorisation
-    let url = format!("/oauth/authorize?response_type=code&client_id=mistly-launcher&redirect_uri={}&state=etat1234&code_challenge={DEFI}&code_challenge_method=S256", crate::outils::encoder(RETOUR));
+    let url = format!(
+        "/oauth/authorize?response_type=code&client_id=mistly-launcher&redirect_uri={}&state=etat1234&code_challenge={DEFI}&code_challenge_method=S256",
+        crate::outils::encoder(RETOUR)
+    );
     let (s, h, _) = envoyer(&etat, get(&url, None)).await;
     assert_eq!(s, StatusCode::SEE_OTHER);
     let suite = lieu(&h);
@@ -97,21 +133,44 @@ async fn parcours_du_launcher() {
     let (s, h, page) = envoyer(&etat, get(&suite, Some(&cookie))).await;
     assert_eq!(s, StatusCode::OK);
     assert!(page.contains("Mistly Launcher"));
-    assert!(h.get("content-security-policy").unwrap().to_str().unwrap().contains("frame-ancestors 'none'"));
+    assert!(
+        h.get("content-security-policy")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("frame-ancestors 'none'")
+    );
     assert_eq!(h.get("cache-control").unwrap(), "no-store");
     assert_eq!(h.get("referrer-policy").unwrap(), "same-origin");
 
     // une autre origine ne peut pas autoriser à la place du joueur
     let corps = format!("csrf={csrf}&demande={demande}&accepter=1");
-    let (s, _, _) = envoyer(&etat, post("/oauth/decision", &corps, Some(&cookie), Some("https://evil.example"))).await;
+    let (s, _, _) = envoyer(
+        &etat,
+        post(
+            "/oauth/decision",
+            &corps,
+            Some(&cookie),
+            Some("https://evil.example"),
+        ),
+    )
+    .await;
     assert_eq!(s, StatusCode::FORBIDDEN);
     // ni sans le bon jeton anti-CSRF
     let faux = format!("csrf=faux&demande={demande}&accepter=1");
-    let (s, _, _) = envoyer(&etat, post("/oauth/decision", &faux, Some(&cookie), Some(URL))).await;
+    let (s, _, _) = envoyer(
+        &etat,
+        post("/oauth/decision", &faux, Some(&cookie), Some(URL)),
+    )
+    .await;
     assert_eq!(s, StatusCode::FORBIDDEN);
 
     // 2. le joueur accepte
-    let (s, h, _) = envoyer(&etat, post("/oauth/decision", &corps, Some(&cookie), Some(URL))).await;
+    let (s, h, _) = envoyer(
+        &etat,
+        post("/oauth/decision", &corps, Some(&cookie), Some(URL)),
+    )
+    .await;
     assert_eq!(s, StatusCode::SEE_OTHER);
     let retour = lieu(&h);
     assert!(retour.starts_with(RETOUR));
@@ -119,10 +178,17 @@ async fn parcours_du_launcher() {
     let code = parametre(&retour, "code").unwrap();
 
     // 3. un mauvais vérificateur PKCE : refusé, et le code est perdu
-    let corps = format!("grant_type=authorization_code&client_id=mistly-launcher&code={code}&redirect_uri={}&code_verifier={}", crate::outils::encoder(RETOUR), "x".repeat(43));
+    let corps = format!(
+        "grant_type=authorization_code&client_id=mistly-launcher&code={code}&redirect_uri={}&code_verifier={}",
+        crate::outils::encoder(RETOUR),
+        "x".repeat(43)
+    );
     let (s, _, _) = envoyer(&etat, post("/oauth/token", &corps, None, None)).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
-    let corps = format!("grant_type=authorization_code&client_id=mistly-launcher&code={code}&redirect_uri={}&code_verifier={VERIFIEUR}", crate::outils::encoder(RETOUR));
+    let corps = format!(
+        "grant_type=authorization_code&client_id=mistly-launcher&code={code}&redirect_uri={}&code_verifier={VERIFIEUR}",
+        crate::outils::encoder(RETOUR)
+    );
     let (s, _, _) = envoyer(&etat, post("/oauth/token", &corps, None, None)).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 
@@ -130,9 +196,16 @@ async fn parcours_du_launcher() {
     let (_, h, _) = envoyer(&etat, get(&url, None)).await;
     let demande = parametre(&lieu(&h), "demande").unwrap();
     let corps = format!("csrf={csrf}&demande={demande}&accepter=1");
-    let (_, h, _) = envoyer(&etat, post("/oauth/decision", &corps, Some(&cookie), Some(URL))).await;
+    let (_, h, _) = envoyer(
+        &etat,
+        post("/oauth/decision", &corps, Some(&cookie), Some(URL)),
+    )
+    .await;
     let code = parametre(&lieu(&h), "code").unwrap();
-    let corps = format!("grant_type=authorization_code&client_id=mistly-launcher&code={code}&redirect_uri={}&code_verifier={VERIFIEUR}", crate::outils::encoder(RETOUR));
+    let corps = format!(
+        "grant_type=authorization_code&client_id=mistly-launcher&code={code}&redirect_uri={}&code_verifier={VERIFIEUR}",
+        crate::outils::encoder(RETOUR)
+    );
     let (s, _, json) = envoyer(&etat, post("/oauth/token", &corps, None, None)).await;
     assert_eq!(s, StatusCode::OK, "{json}");
     let v: Value = serde_json::from_str(&json).unwrap();
@@ -140,16 +213,26 @@ async fn parcours_du_launcher() {
     let r1 = v["refresh_token"].as_str().unwrap().to_string();
 
     // le jeton d'accès : vérifiable avec la clé publique seule, avec le pseudo hors ligne
-    let publique = base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, etat.cle.publique()).unwrap();
+    let publique = base64::Engine::decode(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        etat.cle.publique(),
+    )
+    .unwrap();
     let r = crate::cle::verifier(&publique, &acces, crate::outils::maintenant()).unwrap();
     assert_eq!(r["sub"], compte.id.as_str());
     assert_eq!(r["aud"], "mistly");
     assert_eq!(r["iss"], URL);
     assert_eq!(r["mc"][0]["name"], "Alex_hl");
-    assert_eq!(r["mc"][0]["uuid"], crate::outils::uuid_hors_ligne("Alex_hl"));
+    assert_eq!(
+        r["mc"][0]["uuid"],
+        crate::outils::uuid_hors_ligne("Alex_hl")
+    );
 
     // /api/me
-    let req = Request::get("/api/me").header(header::AUTHORIZATION, format!("Bearer {acces}")).body(Body::empty()).unwrap();
+    let req = Request::get("/api/me")
+        .header(header::AUTHORIZATION, format!("Bearer {acces}"))
+        .body(Body::empty())
+        .unwrap();
     let (s, _, json) = envoyer(&etat, req).await;
     assert_eq!(s, StatusCode::OK);
     assert!(json.contains("Alex_hl"));
@@ -158,7 +241,10 @@ async fn parcours_du_launcher() {
     let corps = format!("grant_type=refresh_token&client_id=mistly-launcher&refresh_token={r1}");
     let (s, _, json) = envoyer(&etat, post("/oauth/token", &corps, None, None)).await;
     assert_eq!(s, StatusCode::OK);
-    let r2 = serde_json::from_str::<Value>(&json).unwrap()["refresh_token"].as_str().unwrap().to_string();
+    let r2 = serde_json::from_str::<Value>(&json).unwrap()["refresh_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let (s, _, _) = envoyer(&etat, post("/oauth/token", &corps, None, None)).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     let corps = format!("grant_type=refresh_token&client_id=mistly-launcher&refresh_token={r2}");
@@ -167,7 +253,10 @@ async fn parcours_du_launcher() {
 
     // 5. banni : le jeton d'accès ne sert plus à rien ici
     etat.stockage.bannir(&compte.id, "test").unwrap();
-    let req = Request::get("/api/me").header(header::AUTHORIZATION, format!("Bearer {acces}")).body(Body::empty()).unwrap();
+    let req = Request::get("/api/me")
+        .header(header::AUTHORIZATION, format!("Bearer {acces}"))
+        .body(Body::empty())
+        .unwrap();
     let (s, _, _) = envoyer(&etat, req).await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
     let _ = std::fs::remove_dir_all(dossier);
@@ -177,13 +266,22 @@ async fn parcours_du_launcher() {
 async fn demandes_invalides_sans_redirection() {
     let (etat, dossier) = etat();
     for url in [
-        format!("/oauth/authorize?response_type=code&client_id=inconnu&redirect_uri={}&state=etat1234&code_challenge={DEFI}&code_challenge_method=S256", crate::outils::encoder(RETOUR)),
+        format!(
+            "/oauth/authorize?response_type=code&client_id=inconnu&redirect_uri={}&state=etat1234&code_challenge={DEFI}&code_challenge_method=S256",
+            crate::outils::encoder(RETOUR)
+        ),
         format!(
             "/oauth/authorize?response_type=code&client_id=mistly-launcher&redirect_uri={}&state=etat1234&code_challenge={DEFI}&code_challenge_method=S256",
             crate::outils::encoder("https://evil.example/cb")
         ),
-        format!("/oauth/authorize?response_type=code&client_id=mistly-launcher&redirect_uri={}&state=etat1234&code_challenge={DEFI}&code_challenge_method=plain", crate::outils::encoder(RETOUR)),
-        format!("/oauth/authorize?response_type=token&client_id=mistly-launcher&redirect_uri={}&state=etat1234&code_challenge={DEFI}&code_challenge_method=S256", crate::outils::encoder(RETOUR)),
+        format!(
+            "/oauth/authorize?response_type=code&client_id=mistly-launcher&redirect_uri={}&state=etat1234&code_challenge={DEFI}&code_challenge_method=plain",
+            crate::outils::encoder(RETOUR)
+        ),
+        format!(
+            "/oauth/authorize?response_type=token&client_id=mistly-launcher&redirect_uri={}&state=etat1234&code_challenge={DEFI}&code_challenge_method=S256",
+            crate::outils::encoder(RETOUR)
+        ),
     ] {
         let (s, h, _) = envoyer(&etat, get(&url, None)).await;
         assert_eq!(s, StatusCode::BAD_REQUEST, "{url}");
@@ -195,17 +293,25 @@ async fn demandes_invalides_sans_redirection() {
 #[tokio::test]
 async fn formulaires_du_compte_proteges() {
     let (etat, dossier) = etat();
-    let (compte, _) = etat.stockage.connexion(Fournisseur::Discord, "7", "Sam", true).unwrap();
+    let (compte, _) = etat
+        .stockage
+        .connexion(Fournisseur::Discord, "7", "Sam", true)
+        .unwrap();
     let session = etat.stockage.ouvrir_session(&compte.id).unwrap();
     let (_, csrf) = etat.stockage.session(&session).unwrap();
     let cookie = format!("__Host-mistid={session}");
     // suppression : sans Origin, depuis une autre origine, ou sans le jeton : refusée
     let corps = format!("csrf={csrf}&confirmation=DELETE");
-    for (origine, c) in [(None, corps.as_str()), (Some("https://evil.example"), corps.as_str()), (Some(URL), "csrf=x&confirmation=DELETE")] {
+    for (origine, c) in [
+        (None, corps.as_str()),
+        (Some("https://evil.example"), corps.as_str()),
+        (Some(URL), "csrf=x&confirmation=DELETE"),
+    ] {
         let (s, _, _) = envoyer(&etat, post("/account/delete", c, Some(&cookie), origine)).await;
         assert_eq!(s, StatusCode::FORBIDDEN);
     }
     assert!(etat.stockage.compte(&compte.id).is_some());
+    etat.stockage.finir_intro(&compte.id);
     // la page du compte n'est pas servie sans session
     let (_, _, page) = envoyer(&etat, get("/", None)).await;
     assert!(!page.contains(&compte.id));
@@ -216,7 +322,11 @@ async fn formulaires_du_compte_proteges() {
     assert_eq!(s, StatusCode::SEE_OTHER);
     assert_eq!(lieu(&h), "/");
     // supprimée pour de bon
-    let (s, _, _) = envoyer(&etat, post("/account/delete", &corps, Some(&cookie), Some(URL))).await;
+    let (s, _, _) = envoyer(
+        &etat,
+        post("/account/delete", &corps, Some(&cookie), Some(URL)),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
     assert!(etat.stockage.compte(&compte.id).is_none());
     let _ = std::fs::remove_dir_all(dossier);
@@ -225,8 +335,16 @@ async fn formulaires_du_compte_proteges() {
 #[tokio::test]
 async fn administration() {
     let (etat, dossier) = etat();
-    let (compte, _) = etat.stockage.connexion(Fournisseur::Discord, "9", "Kim", true).unwrap();
-    let req = |jeton: &str| Request::get(format!("/admin/api/account?id={}", compte.id)).header(header::AUTHORIZATION, format!("Bearer {jeton}")).body(Body::empty()).unwrap();
+    let (compte, _) = etat
+        .stockage
+        .connexion(Fournisseur::Discord, "9", "Kim", true)
+        .unwrap();
+    let req = |jeton: &str| {
+        Request::get(format!("/admin/api/account?id={}", compte.id))
+            .header(header::AUTHORIZATION, format!("Bearer {jeton}"))
+            .body(Body::empty())
+            .unwrap()
+    };
     let (s, _, _) = envoyer(&etat, req(&"x".repeat(40))).await;
     assert_eq!(s, StatusCode::OK);
     // 5 échecs, puis plus rien, même avec le bon jeton
@@ -242,8 +360,12 @@ async fn administration() {
 #[tokio::test]
 async fn profil_et_nom_d_utilisateur() {
     let (etat, dossier) = etat();
-    let (compte, _) = etat.stockage.connexion(Fournisseur::Discord, "9", "Kim", true).unwrap();
+    let (compte, _) = etat
+        .stockage
+        .connexion(Fournisseur::Discord, "9", "Kim", true)
+        .unwrap();
     etat.stockage.ajouter_pseudo(&compte.id, "Kim_hl").unwrap();
+    etat.stockage.finir_intro(&compte.id);
     let session = etat.stockage.ouvrir_session(&compte.id).unwrap();
     let (_, csrf) = etat.stockage.session(&session).unwrap();
     let cookie = format!("__Host-mistid={session}");
@@ -254,13 +376,40 @@ async fn profil_et_nom_d_utilisateur() {
     // services connectés : le launcher, avec le nombre d'appareils, et le message après sa connexion
     etat.stockage.emettre(&compte.id, "mistly-launcher", None);
     let (_, _, html) = envoyer(&etat, get("/?msg=launcher", Some(&cookie))).await;
-    assert!(html.contains("Mistly Launcher") && html.contains("1 device") && html.contains("go back to the launcher"));
+    assert!(html.contains("Mistly Launcher") && html.contains("1 device"));
     // nom d'utilisateur : formulaire protégé, puis changé
-    let (s, _, _) = envoyer(&etat, post("/account/username", &format!("csrf={csrf}&utilisateur=kim.dev"), Some(&cookie), None)).await;
+    let (s, _, _) = envoyer(
+        &etat,
+        post(
+            "/account/username",
+            &format!("csrf={csrf}&utilisateur=kim.dev"),
+            Some(&cookie),
+            None,
+        ),
+    )
+    .await;
     assert_eq!(s, StatusCode::FORBIDDEN);
-    let (_, h, _) = envoyer(&etat, post("/account/username", &format!("csrf={csrf}&utilisateur=kim.dev"), Some(&cookie), Some(URL))).await;
+    let (_, h, _) = envoyer(
+        &etat,
+        post(
+            "/account/username",
+            &format!("csrf={csrf}&utilisateur=kim.dev"),
+            Some(&cookie),
+            Some(URL),
+        ),
+    )
+    .await;
     assert_eq!(lieu(&h), "/?msg=username_changed");
-    let (_, h, _) = envoyer(&etat, post("/account/username", &format!("csrf={csrf}&utilisateur=autre_nom"), Some(&cookie), Some(URL))).await;
+    let (_, h, _) = envoyer(
+        &etat,
+        post(
+            "/account/username",
+            &format!("csrf={csrf}&utilisateur=autre_nom"),
+            Some(&cookie),
+            Some(URL),
+        ),
+    )
+    .await;
     assert_eq!(lieu(&h), "/?msg=username_soon");
     // skin : seulement les pseudos de ce compte, seulement connecté
     let (s, _, _) = envoyer(&etat, get("/account/skin/Notch", Some(&cookie))).await;
@@ -270,18 +419,170 @@ async fn profil_et_nom_d_utilisateur() {
     // preuve premium : le défi est lié au compte et ne sert qu'une fois
     let acces = crate::oauth::jeton_acces(&etat, &compte, "mistly-launcher");
     let api = |chemin: &str, corps: &str| {
-        Request::post(chemin).header(header::AUTHORIZATION, format!("Bearer {acces}")).header(header::CONTENT_TYPE, "application/json").body(Body::from(corps.to_string())).unwrap()
+        Request::post(chemin)
+            .header(header::AUTHORIZATION, format!("Bearer {acces}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(corps.to_string()))
+            .unwrap()
     };
     let (s, _, json) = envoyer(&etat, api("/api/minecraft/premium/challenge", "")).await;
     assert_eq!(s, StatusCode::OK);
-    let defi = serde_json::from_str::<Value>(&json).unwrap()["serverId"].as_str().unwrap().to_string();
-    let (s, _, _) = envoyer(&etat, api("/api/minecraft/premium", r#"{"name":"Kim","serverId":"faux"}"#)).await;
+    let defi = serde_json::from_str::<Value>(&json).unwrap()["serverId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (s, _, _) = envoyer(
+        &etat,
+        api(
+            "/api/minecraft/premium",
+            r#"{"name":"Kim","serverId":"faux"}"#,
+        ),
+    )
+    .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
-    let (s, _, _) = envoyer(&etat, api("/api/minecraft/premium", &format!(r#"{{"name":"bad name","serverId":"{defi}"}}"#))).await;
+    let (s, _, _) = envoyer(
+        &etat,
+        api(
+            "/api/minecraft/premium",
+            &format!(r#"{{"name":"bad name","serverId":"{defi}"}}"#),
+        ),
+    )
+    .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     // sans jeton
-    let req = Request::post("/api/minecraft/premium/challenge").body(Body::empty()).unwrap();
+    let req = Request::post("/api/minecraft/premium/challenge")
+        .body(Body::empty())
+        .unwrap();
     let (s, _, _) = envoyer(&etat, req).await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let _ = std::fs::remove_dir_all(dossier);
+}
+
+#[tokio::test]
+async fn introduction_puis_synchronisation() {
+    let (etat, dossier) = etat();
+    let (compte, _) = etat
+        .stockage
+        .connexion(Fournisseur::Discord, "77", "Nova", true)
+        .unwrap();
+    let session = etat.stockage.ouvrir_session(&compte.id).unwrap();
+    let (_, csrf) = etat.stockage.session(&session).unwrap();
+    let cookie = format!("__Host-mistid={session}");
+    // premier passage : l'introduction, pas encore le profil
+    let (s, _, html) = envoyer(&etat, get("/", Some(&cookie))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(html.contains(r#"action="/welcome""#) && !html.contains("<script"));
+    // formulaire protégé, puis une erreur ramène à son étape
+    let (s, _, _) = envoyer(
+        &etat,
+        post(
+            "/welcome",
+            &format!("csrf={csrf}&nom=Nova"),
+            Some(&cookie),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _, html) = envoyer(
+        &etat,
+        post(
+            "/welcome",
+            &format!("csrf={csrf}&nom=Nova&utilisateur=admin"),
+            Some(&cookie),
+            Some(URL),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(html.contains(r#"id="e2" checked"#));
+    let corps = format!("csrf={csrf}&nom=Nova+Star&utilisateur=nova.star&synchro=1&telemetrie=0");
+    let (_, h, _) = envoyer(&etat, post("/welcome", &corps, Some(&cookie), Some(URL))).await;
+    assert_eq!(lieu(&h), "/?msg=welcome");
+    let c = etat.stockage.compte(&compte.id).unwrap();
+    assert!(
+        c.intro
+            && c.synchro
+            && c.nom == "Nova Star"
+            && c.utilisateur == "nova.star"
+            && c.telemetrie == Some(false)
+    );
+    let (_, _, html) = envoyer(&etat, get("/", Some(&cookie))).await;
+    assert!(html.contains("@nova.star") && !html.contains(r#"action="/welcome""#));
+
+    // le launcher envoie ses réglages, puis les relit
+    let acces = crate::oauth::jeton_acces(&etat, &c, "mistly-launcher");
+    let api = |methode: &str, corps: &str| {
+        Request::builder()
+            .method(methode)
+            .uri("/api/sync")
+            .header(header::AUTHORIZATION, format!("Bearer {acces}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(corps.to_string()))
+            .unwrap()
+    };
+    // plus que les 16 Kio des autres requêtes, moins que la limite de la synchronisation
+    let gros = "x".repeat(20 * 1024);
+    let donnees = format!(
+        r#"{{"data":{{"v":1,"reglages":{{"langue":"en","theme":1,"note":"{gros}"}},"profils":[]}},"device":"Windows","telemetry":true}}"#
+    );
+    let (s, _, json) = envoyer(&etat, api("PUT", &donnees)).await;
+    assert_eq!(s, StatusCode::OK, "{json}");
+    let (s, _, _) = envoyer(
+        &etat,
+        api(
+            "PUT",
+            &format!(r#"{{"data":{{"x":"{}"}}}}"#, "y".repeat(50 * 1024)),
+        ),
+    )
+    .await;
+    assert!(s == StatusCode::PAYLOAD_TOO_LARGE || s == StatusCode::BAD_REQUEST);
+    // le panel change la langue : le launcher la lira
+    let (_, h, _) = envoyer(
+        &etat,
+        post(
+            "/account/launcher",
+            &format!("csrf={csrf}&cle=langue&valeur=fr"),
+            Some(&cookie),
+            Some(URL),
+        ),
+    )
+    .await;
+    assert_eq!(lieu(&h), "/?msg=saved");
+    let (_, h, _) = envoyer(
+        &etat,
+        post(
+            "/account/launcher",
+            &format!("csrf={csrf}&cle=ram_mo&valeur=1"),
+            Some(&cookie),
+            Some(URL),
+        ),
+    )
+    .await;
+    assert_eq!(lieu(&h), "/");
+    let (s, _, json) = envoyer(&etat, api("GET", "")).await;
+    assert_eq!(s, StatusCode::OK);
+    let v: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(v["enabled"], true);
+    assert_eq!(v["data"]["reglages"]["langue"], "fr");
+    assert_eq!(v["telemetry"], true);
+    // couper la synchronisation efface les données
+    let (_, h, _) = envoyer(
+        &etat,
+        post(
+            "/account/sync",
+            &format!("csrf={csrf}&valeur=0"),
+            Some(&cookie),
+            Some(URL),
+        ),
+    )
+    .await;
+    assert_eq!(lieu(&h), "/?msg=sync_off");
+    assert!(etat.stockage.lire_synchro(&compte.id).is_none());
+    let (_, _, json) = envoyer(&etat, api("GET", "")).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&json).unwrap()["data"],
+        Value::Null
+    );
     let _ = std::fs::remove_dir_all(dossier);
 }

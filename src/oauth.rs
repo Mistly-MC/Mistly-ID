@@ -227,7 +227,7 @@ pub async fn decision(State(etat): State<Arc<Etat>>, entetes: HeaderMap, Form(f)
 
 // ───────────── Jetons ─────────────
 
-fn erreur_oauth(statut: StatusCode, code: &str) -> Response {
+pub(crate) fn erreur_oauth(statut: StatusCode, code: &str) -> Response {
     (statut, Json(json!({ "error": code }))).into_response()
 }
 
@@ -327,7 +327,7 @@ pub async fn revoquer(State(etat): State<Arc<Etat>>, entetes: HeaderMap, Form(f)
 }
 
 /// Le compte d'un jeton d'accès (`Authorization: Bearer`), s'il est valide et le compte pas banni.
-fn porteur(etat: &Etat, entetes: &HeaderMap) -> Option<(Compte, String)> {
+pub(crate) fn porteur(etat: &Etat, entetes: &HeaderMap) -> Option<(Compte, String)> {
     let v = entetes.get(header::AUTHORIZATION)?.to_str().ok()?;
     let jeton = v.strip_prefix("Bearer ")?;
     let r = etat.cle.verifier(jeton, maintenant())?;
