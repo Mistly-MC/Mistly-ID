@@ -732,6 +732,17 @@ impl Stockage {
         self.fermer_sessions(compte, garder);
     }
 
+    /// Les applications connectées à ce compte : (client, connexions actives), par client.
+    pub fn applications(&self, compte: &str) -> Vec<(String, usize)> {
+        let t = maintenant();
+        let d = self.donnees.lock().unwrap();
+        let mut n = std::collections::BTreeMap::<String, usize>::new();
+        for j in d.jetons.values().filter(|j| j.compte == compte && !j.remplace && j.expire > t) {
+            *n.entry(j.client.clone()).or_default() += 1;
+        }
+        n.into_iter().collect()
+    }
+
     pub fn connexions_actives(&self, compte: &str) -> usize {
         let t = maintenant();
         let d = self.donnees.lock().unwrap();

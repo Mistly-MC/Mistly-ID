@@ -138,7 +138,7 @@ pub mod icone {
 
 /// Une page : à gauche le contenu, à droite le paysage (comme la connexion admin de mistly.cc).
 /// `large` : la page du compte, plus longue, dont la colonne est plus large.
-fn mise_en_page(fr: bool, titre: &str, large: bool, vitrine: Option<Markup>, contenu: Markup) -> Response {
+fn mise_en_page(fr: bool, titre: &str, large: bool, vitrine: Option<Markup>, cote: Option<Markup>, contenu: Markup) -> Response {
     let page = html! {
         (DOCTYPE)
         html lang=(t(fr, "fr", "en")) {
@@ -168,6 +168,7 @@ fn mise_en_page(fr: bool, titre: &str, large: bool, vitrine: Option<Markup>, con
                         @if let Some(v) = vitrine { (v) }
                         p.lg-quote { "Light as the mist." }
                     }
+                    @if let Some(x) = cote { aside.lg-cote { (x) } }
                 }
             }
         }
@@ -178,7 +179,7 @@ fn mise_en_page(fr: bool, titre: &str, large: bool, vitrine: Option<Markup>, con
 }
 
 pub fn gabarit(fr: bool, titre: &str, contenu: Markup) -> Response {
-    mise_en_page(fr, titre, false, None, contenu)
+    mise_en_page(fr, titre, false, None, None, contenu)
 }
 
 /// Le logo et « Mistly ID », en haut des petites pages.
@@ -258,6 +259,7 @@ fn message(fr: bool, code: &str) -> Option<(bool, &'static str)> {
         "premium_removed" => (true, if fr { "Compte premium retiré." } else { "Premium account removed." }),
         "added" => (true, if fr { "Pseudo ajouté." } else { "Username added." }),
         "removed" => (true, if fr { "Pseudo retiré." } else { "Username removed." }),
+        "launcher" => (true, if fr { "Mistly Launcher est connecté à ton Mist ID : tu peux retourner au launcher." } else { "Mistly Launcher is signed in to your Mist ID: you can go back to the launcher." }),
         "everywhere" => (true, if fr { "Tous tes appareils ont été déconnectés." } else { "All your devices were signed out." }),
         "already_linked" => (false, if fr { "Ce compte est déjà lié à un autre Mist ID." } else { "This account is already linked to another Mist ID." }),
         "last_link" => (false, if fr { "Garde au moins un moyen de te connecter." } else { "Keep at least one way to sign in." }),
@@ -340,7 +342,7 @@ fn bandeau(msg: Option<(bool, &str)>) -> Markup {
 async fn page_compte(etat: &Etat, fr: bool, s: &Connecte, msg: Option<(bool, &str)>, choix: Option<&str>) -> Response {
     let c = &s.compte;
     let csrf = &s.csrf;
-    let appareils = etat.stockage.connexions_actives(&c.id);
+    let applications = etat.stockage.applications(&c.id);
     let comptes = profil::comptes_minecraft(c);
     let choisi = choix.and_then(|n| comptes.iter().find(|(p, _)| p.eq_ignore_ascii_case(n))).or(comptes.first()).cloned();
     let (skin, cosmetiques) = match &choisi {
@@ -384,11 +386,95 @@ async fn page_compte(etat: &Etat, fr: bool, s: &Connecte, msg: Option<(bool, &st
     };
     let total = cosmetiques.as_ref().map_or(0, |l| l.iter().filter(|x| !x.desactive).count());
     let debloques = cosmetiques.as_ref().map_or(0, |l| l.iter().filter(|x| x.debloque && !x.desactive).count());
+    // colonne de droite : services connectés, cosmétiques, données
+    let cote = html! {
+        section.carte {
+            h2 { (t(fr, "Services connectés", "Connected services")) }
+            @for f in Fournisseur::TOUS {
+                @if fournisseurs::actif(&etat.config, f) || c.lien(f).is_some() { (lien_fournisseur(f)) }
+            }
+            @for app in crate::oauth::APPLICATIONS {
+                @let n = applications.iter().find(|(id, _)| id == app.id).map_or(0, |(_, n)| *n);
+                div.rang {
+                    span.cle { span.logo { img src="/assets/icone.png" alt="" width="18" height="18"; } (app.nom) }
+                    span.val {
+                        @if n > 0 {
+                            span.badge.ok { (n) " " (t(fr, if n > 1 { "appareils" } else { "appareil" }, if n > 1 { "devices" } else { "device" })) }
+                        } @else {
+                            span.discret { (t(fr, "non connecté", "not signed in")) }
+                        }
+                    }
+                    @if n > 0 {
+                        form method="post" action="/account/signout-everywhere" {
+                            input type="hidden" name="csrf" value=(csrf);
+                            button.lien-action type="submit" { (t(fr, "Déconnecter", "Sign out")) }
+                        }
+                    }
+                }
+            }
+        }
+
+        section.carte {
+            h2 {
+                (t(fr, "Cosmétiques", "Cosmetics"))
+                @if cosmetiques.is_some() { span.compte { (debloques) " / " (total) } }
+            }
+            @match (&choisi, &cosmetiques) {
+                (None, _) => p.texte { (t(fr, "Lie un compte Minecraft pour voir tes cosmétiques Mistly.", "Link a Minecraft account to see your Mistly cosmetics.")) },
+                (Some(_), None) => div.flash.err role="alert" { (icone::alerte()) span { (t(fr, "Les cosmétiques ne répondent pas : réessaie dans un moment.", "Cosmetics aren't answering: try again in a moment.")) } },
+                (Some((p, _)), Some(liste)) => {
+                    p.texte { (t(fr, "Ceux de ", "Those of ")) strong { (p) } (t(fr, ". Change ta tenue dans le launcher ou en jeu.", ". Change your outfit in the launcher or in game.")) }
+                    div.cosmetiques {
+                        @for x in liste.iter().filter(|x| !x.desactive) {
+                            div class={ "cosm" @if x.equipe { " equipe" } @else if !x.debloque { " verrou" } } {
+                                span.cosm-ic {
+                                    @match x.place.as_str() { "head" => (icone::couronne()), "wings" => (icone::ailes()), "pet" => (icone::patte()), _ => (icone::cape()) }
+                                }
+                                span.cosm-txt {
+                                    span.cosm-nom { (x.nom) }
+                                    span.etat {
+                                        @if x.equipe { (icone::coche()) (t(fr, "Équipé", "Equipped")) }
+                                        @else if x.debloque { (t(fr, "Débloqué", "Unlocked")) }
+                                        @else { (icone::cadenas()) (t(fr, "Verrouillé", "Locked")) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        section.carte {
+            h2 { (t(fr, "Données", "Data")) }
+            div.rang {
+                span.cle { (t(fr, "Mes données", "My data")) }
+                span.val { "JSON" }
+                a.lien-action href="/account/export" { (t(fr, "Télécharger", "Download")) }
+            }
+            details.rang.danger {
+                summary {
+                    span.cle { (t(fr, "Supprimer mon Mist ID", "Delete my Mist ID")) }
+                    span.val {}
+                    span.lien-action { (t(fr, "Supprimer", "Delete")) }
+                }
+                form method="post" action="/account/delete" {
+                    input type="hidden" name="csrf" value=(csrf);
+                    p.texte { (t(fr, "Tape SUPPRIMER pour confirmer. C'est définitif.", "Type DELETE to confirm. This can't be undone.")) }
+                    div.ligne {
+                        input type="text" name="confirmation" required autocomplete="off" aria-label=(t(fr, "Confirmation", "Confirmation"));
+                        button class="bouton petit danger" type="submit" { (t(fr, "Supprimer", "Delete")) }
+                    }
+                }
+            }
+        }
+    };
     mise_en_page(
         fr,
         t(fr, "Mon profil", "My profile"),
         true,
         vitrine,
+        Some(cote),
         html! {
             header.cpt-tete {
                 @match &choisi {
@@ -438,9 +524,6 @@ async fn page_compte(etat: &Etat, fr: bool, s: &Connecte, msg: Option<(bool, &st
                         p.texte.petit { (t(fr, "3 à 20 caractères : a-z, 0-9, _ et point. Un changement tous les 7 jours.", "3 to 20 characters: a-z, 0-9, _ and dot. One change every 7 days.")) }
                     }
                 }
-                @for f in Fournisseur::TOUS {
-                    @if fournisseurs::actif(&etat.config, f) || c.lien(f).is_some() { (lien_fournisseur(f)) }
-                }
                 div.rang {
                     span.cle { "Mist ID" }
                     span.val { code { (c.id) } }
@@ -485,73 +568,13 @@ async fn page_compte(etat: &Etat, fr: bool, s: &Connecte, msg: Option<(bool, &st
                     }
                 }
                 p.texte.petit {
-                    (t(fr, "Compte premium : connecte-toi au Mist ID dans le Mistly Launcher avec ton compte Microsoft, il est lié et vérifié par Mojang. Les pseudos hors ligne (",
-                          "Premium account: sign in to your Mist ID in the Mistly Launcher with your Microsoft account, it gets linked and verified by Mojang. Offline usernames ("))
+                    (t(fr, "Premium : connecte-toi au Mist ID dans le Mistly Launcher avec ton compte Microsoft, Mojang le vérifie. Hors ligne : ",
+                          "Premium: sign in to your Mist ID in the Mistly Launcher with your Microsoft account, Mojang checks it. Offline: "))
                     (MAX_PSEUDOS)
-                    (t(fr, " au plus) ont le réseau Mistly ; un pseudo de compte premium ne peut pas être pris.", " at most) get the Mistly network; a premium account's username can't be taken."))
+                    (t(fr, " pseudos au plus.", " usernames at most."))
                 }
             }
 
-            section.carte {
-                h2 {
-                    (t(fr, "Cosmétiques", "Cosmetics"))
-                    @if cosmetiques.is_some() { span.compte { (debloques) " / " (total) } }
-                }
-                @match (&choisi, &cosmetiques) {
-                    (None, _) => p.texte { (t(fr, "Lie un compte Minecraft pour voir tes cosmétiques Mistly.", "Link a Minecraft account to see your Mistly cosmetics.")) },
-                    (Some(_), None) => div.flash.err role="alert" { (icone::alerte()) span { (t(fr, "Les cosmétiques ne répondent pas : réessaie dans un moment.", "Cosmetics aren't answering: try again in a moment.")) } },
-                    (Some((p, _)), Some(liste)) => {
-                        p.texte { (t(fr, "Ceux de ", "Those of ")) strong { (p) } (t(fr, ". Change ta tenue depuis le launcher ou la garde-robe en jeu.", ". Change your outfit from the launcher or the in-game wardrobe.")) }
-                        div.cosmetiques {
-                            @for x in liste.iter().filter(|x| !x.desactive) {
-                                div class={ "cosm" @if x.equipe { " equipe" } @else if !x.debloque { " verrou" } } {
-                                    span.cosm-ic {
-                                        @match x.place.as_str() { "head" => (icone::couronne()), "wings" => (icone::ailes()), "pet" => (icone::patte()), _ => (icone::cape()) }
-                                    }
-                                    span.cosm-nom { (x.nom) }
-                                    span.etat {
-                                        @if x.equipe { (icone::coche()) (t(fr, "Équipé", "Equipped")) }
-                                        @else if x.debloque { (t(fr, "Débloqué", "Unlocked")) }
-                                        @else { (icone::cadenas()) (t(fr, "Verrouillé", "Locked")) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            section.carte {
-                h2 { (t(fr, "Sécurité et données", "Security and data")) }
-                div.rang {
-                    span.cle { (t(fr, "Appareils", "Devices")) }
-                    span.val { (appareils) " " (t(fr, "launcher(s) connecté(s)", "launcher(s) signed in")) }
-                    form method="post" action="/account/signout-everywhere" {
-                        input type="hidden" name="csrf" value=(csrf);
-                        button.lien-action type="submit" { (t(fr, "Déconnecter partout", "Sign out everywhere")) }
-                    }
-                }
-                div.rang {
-                    span.cle { (t(fr, "Mes données", "My data")) }
-                    span.val { "JSON" }
-                    a.lien-action href="/account/export" { (t(fr, "Télécharger", "Download")) }
-                }
-                details.rang.danger {
-                    summary {
-                        span.cle { (t(fr, "Supprimer mon Mist ID", "Delete my Mist ID")) }
-                        span.val {}
-                        span.lien-action { (t(fr, "Supprimer", "Delete")) }
-                    }
-                    form method="post" action="/account/delete" {
-                        input type="hidden" name="csrf" value=(csrf);
-                        p.texte { (t(fr, "Tape SUPPRIMER pour confirmer. C'est définitif.", "Type DELETE to confirm. This can't be undone.")) }
-                        div.ligne {
-                            input type="text" name="confirmation" required autocomplete="off" aria-label=(t(fr, "Confirmation", "Confirmation"));
-                            button class="bouton petit danger" type="submit" { (t(fr, "Supprimer", "Delete")) }
-                        }
-                    }
-                }
-            }
         },
     )
 }

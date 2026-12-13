@@ -251,6 +251,10 @@ async fn profil_et_nom_d_utilisateur() {
     let (s, _, html) = envoyer(&etat, get("/", Some(&cookie))).await;
     assert_eq!(s, StatusCode::OK);
     assert!(html.contains("@kim") && html.contains("Kim_hl"));
+    // services connectés : le launcher, avec le nombre d'appareils, et le message après sa connexion
+    etat.stockage.emettre(&compte.id, "mistly-launcher", None);
+    let (_, _, html) = envoyer(&etat, get("/?msg=launcher", Some(&cookie))).await;
+    assert!(html.contains("Mistly Launcher") && html.contains("1 device") && html.contains("go back to the launcher"));
     // nom d'utilisateur : formulaire protégé, puis changé
     let (s, _, _) = envoyer(&etat, post("/account/username", &format!("csrf={csrf}&utilisateur=kim.dev"), Some(&cookie), None)).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
