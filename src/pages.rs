@@ -131,7 +131,7 @@ fn mise_en_page(fr: bool, titre: &str, large: bool, contenu: Markup) -> Response
             body class=[large.then_some("large")] {
                 div.lg {
                     section.lg-side {
-                        a.lg-host href="/" { i {} "id.mistly.cc" }
+                        a.lg-host href="/" { "id.mistly.cc" }
                         main.lg-main { (contenu) }
                         nav.lg-foot {
                             a href={ (SITE) "/privacy?lang=" (t(fr, "fr", "en")) } { (t(fr, "Confidentialité", "Privacy")) }
@@ -141,7 +141,6 @@ fn mise_en_page(fr: bool, titre: &str, large: bool, contenu: Markup) -> Response
                     }
                     div.lg-art aria-hidden="true" {
                         div.lg-sky { (PreEscaped(SCENE.as_str())) }
-                        div.lg-badge { (icone::cadenas()) span { (t(fr, "Connexion sécurisée", "Secure sign-in")) } }
                         p.lg-quote { "Light as the mist." }
                     }
                 }

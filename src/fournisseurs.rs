@@ -75,6 +75,24 @@ pub fn url_autorisation(config: &Config, f: Fournisseur, etat: &str, verifieur: 
     }
 }
 
+/// Le refus de Google ou Discord, pour le journal : le statut et le code d'erreur OAuth
+/// (`invalid_client` : identifiant ou secret de l'application faux ; `invalid_grant` : code
+/// expiré ou adresse de retour différente). Seulement ce code, choisi dans une liste : jamais
+/// le reste de la réponse.
+async fn refus(qui: &str, r: reqwest::Response) -> String {
+    let statut = r.status();
+    let corps: Value = r.json().await.unwrap_or_default();
+    let code = corps["error"].as_str().filter(|c| CODES.contains(c)).unwrap_or("?");
+    let aide = match code {
+        "invalid_client" => " : identifiant ou secret de l'application faux (variables *_CLIENT_ID et *_CLIENT_SECRET)",
+        "invalid_grant" => " : code expiré, déjà utilisé, ou adresse de retour différente de celle de l'application",
+        _ => "",
+    };
+    format!("{qui} : {statut} {code}{aide}")
+}
+
+const CODES: [&str; 6] = ["invalid_request", "invalid_client", "invalid_grant", "unauthorized_client", "unsupported_grant_type", "invalid_scope"];
+
 /// Échange le code de Google ou Discord contre l'identité du joueur.
 pub async fn identite(config: &Config, http: &reqwest::Client, f: Fournisseur, code: &str, verifieur: &str, nonce: &str) -> Result<Identite, String> {
     if code.is_empty() || code.len() > 512 {
@@ -100,7 +118,7 @@ pub async fn identite(config: &Config, http: &reqwest::Client, f: Fournisseur, c
                 .await
                 .map_err(|e| format!("Google injoignable : {}", e.without_url()))?;
             if !r.status().is_success() {
-                return Err(format!("Google : {}", r.status()));
+                return Err(refus("Google", r).await);
             }
             let v: Value = r.json().await.map_err(|_| "Google : réponse illisible")?;
             let jeton = v["id_token"].as_str().ok_or("Google : pas de jeton d'identité")?;
@@ -125,7 +143,7 @@ pub async fn identite(config: &Config, http: &reqwest::Client, f: Fournisseur, c
                 .await
                 .map_err(|e| format!("Discord injoignable : {}", e.without_url()))?;
             if !r.status().is_success() {
-                return Err(format!("Discord : {}", r.status()));
+                return Err(refus("Discord", r).await);
             }
             let v: Value = r.json().await.map_err(|_| "Discord : réponse illisible")?;
             let jeton = v["access_token"].as_str().ok_or("Discord : pas de jeton")?.to_string();

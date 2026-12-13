@@ -36,7 +36,8 @@ pub struct Config {
 }
 
 fn var(cle: &str) -> Option<String> {
-    std::env::var(cle).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+    // sans espaces ni guillemets autour (collés par erreur dans l'interface de l'hébergeur)
+    std::env::var(cle).ok().map(|v| v.trim().trim_matches(['"', '\'']).trim().to_string()).filter(|v| !v.is_empty())
 }
 
 fn fournisseur(prefixe: &str) -> Option<Fournisseur> {
