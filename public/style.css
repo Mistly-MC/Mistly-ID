@@ -33,7 +33,6 @@ code{font-family:var(--mono);font-size:12px;color:var(--dim)}
 .lg-side{display:flex;flex-direction:column;min-height:calc(100vh - 28px);padding:22px 26px}
 .lg-host{align-self:flex-start;display:inline-flex;align-items:center;gap:8px;font-family:var(--mono);font-size:11.5px;color:var(--dim)}
 .lg-host:hover{color:var(--text)}
-.lg-host i{width:6px;height:6px;border-radius:50%;background:var(--g);box-shadow:0 0 8px var(--g)}
 .lg-main{display:flex;flex-direction:column;align-items:center;width:100%;max-width:320px;margin:auto;padding:32px 0;text-align:center;animation:lg-in .6s cubic-bezier(.2,.7,.2,1)}
 .large .lg-main{max-width:none;align-items:stretch;text-align:left;margin:28px 0 auto;gap:12px}
 @keyframes lg-in{from{opacity:0;transform:translateY(12px)}}
@@ -51,8 +50,6 @@ code{font-family:var(--mono);font-size:12px;color:var(--dim)}
 .lg-sky{position:absolute;inset:0}
 .lg-sky .scene{position:absolute;left:0;bottom:0;width:100%;height:64%;-webkit-mask-image:linear-gradient(180deg,transparent,#000 28%);mask-image:linear-gradient(180deg,transparent,#000 28%)}
 .lg-art::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgb(5 5 7 / .45),transparent 30%);pointer-events:none}
-.lg-badge{position:absolute;top:18px;left:18px;z-index:1;display:inline-flex;align-items:center;gap:8px;padding:6px 12px 6px 10px;border-radius:999px;font-size:12.5px;color:#dbe3f6;background:rgb(9 9 11 / .55);border:1px solid rgb(255 255 255 / .1);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
-.lg-badge .ic{width:13px;height:13px;color:var(--g)}
 .lg-quote{position:absolute;right:26px;bottom:22px;z-index:1;font-family:var(--pixel);font-size:13px;letter-spacing:.06em;color:rgb(255 255 255 / .55)}
 
 /* Animations du paysage (étoiles, lune, brume) */
