@@ -468,6 +468,8 @@ pub(crate) fn message(fr: bool, code: &str) -> Option<(bool, &'static str)> {
                 "Saved: the launcher will apply it at its next sync."
             },
         ),
+        "outfit" => (true, if fr { "Tenue changée : le launcher et le jeu la reprennent dans quelques minutes." } else { "Outfit changed: the launcher and the game pick it up within a few minutes." }),
+        "outfit_failed" => (false, if fr { "mistly.cc n'a pas pu changer la tenue : réessaie dans un moment." } else { "mistly.cc couldn't change the outfit: try again in a moment." }),
         "everywhere" => (
             true,
             if fr {
@@ -707,6 +709,7 @@ async fn page_compte(
                 span.vitrine-app { img src="/assets/icone.png" alt="" width="22" height="22"; span { "Mistly Launcher" } }
                 a.pilule href={ (SITE) "/download/setup" } { (icone::telecharger()) "Windows" }
                 a.pilule href={ (SITE) "/download/linux" } { (icone::telecharger()) "Linux" }
+                a.pilule.bug href={ (SITE) "/report-bug" } { (icone::alerte()) (t(fr, "Signaler un bug", "Report a bug")) }
             }
             div.vitrine-joueur {
                 @match (&choisi, &skin) {
@@ -728,10 +731,17 @@ async fn page_compte(
                 @match (&choisi, &cosmetiques) {
                     (None, _) => p.texte { (t(fr, "Lie un compte Minecraft pour voir tes cosmétiques Mistly.", "Link a Minecraft account to see your Mistly cosmetics.")) },
                     (Some(_), None) => p.texte.err { (icone::alerte()) (t(fr, "Les cosmétiques ne répondent pas : réessaie dans un moment.", "Cosmetics aren't answering: try again in a moment.")) },
-                    (Some(_), Some(liste)) => {
+                    (Some((pseudo, _)), Some(liste)) => {
                         div.cosmetiques {
                             @for x in liste.iter().filter(|x| !x.desactive) {
-                                div class={ "cosm" @if x.equipe { " equipe" } @else if !x.debloque { " verrou" } } title=(x.nom) {
+                                // un clic équipe ou retire (ceux qui ne sont pas débloqués ne font rien)
+                                form method="post" action="/account/cosmetic" {
+                                input type="hidden" name="csrf" value=(csrf);
+                                input type="hidden" name="mc" value=(pseudo);
+                                input type="hidden" name="id" value=(x.id);
+                                input type="hidden" name="porter" value=(if x.equipe { "0" } else { "1" });
+                                button type="submit" disabled[!x.debloque] class={ "cosm" @if x.equipe { " equipe" } @else if !x.debloque { " verrou" } }
+                                    title=(if x.equipe { t(fr, "Retirer", "Take off") } else if x.debloque { t(fr, "Équiper", "Equip") } else { t(fr, "Pas encore débloqué", "Not unlocked yet") }) {
                                     span.cosm-ic {
                                         @match x.place.as_str() { "head" => (icone::couronne()), "wings" => (icone::ailes()), "pet" => (icone::patte()), _ => (icone::cape()) }
                                     }
@@ -743,6 +753,7 @@ async fn page_compte(
                                             @else { (icone::cadenas()) (t(fr, "Verrouillé", "Locked")) }
                                         }
                                     }
+                                }
                                 }
                             }
                         }
@@ -779,13 +790,16 @@ async fn page_compte(
             @for f in Fournisseur::TOUS {
                 @if fournisseurs::actif(&etat.config, f) || c.lien(f).is_some() { (lien_fournisseur(f)) }
             }
-            @for app in crate::oauth::APPLICATIONS {
+            @for app in crate::oauth::APPLICATIONS.iter().filter(|a| a.rafraichir) {
                 @let n = applications.iter().find(|(id, _)| id == app.id).map_or(0, |(_, n)| *n);
                 div.rang {
                     span.cle { span.logo { img src="/assets/icone.png" alt="" width="18" height="18"; } (app.nom) }
                     span.val {
                         @if n > 0 {
                             span.badge.ok { (n) " " (t(fr, if n > 1 { "appareils" } else { "appareil" }, if n > 1 { "devices" } else { "device" })) }
+                            @if let Some(l) = c.launcher.as_ref().filter(|_| app.id == "mistly-launcher") {
+                                span.version title=(il_y_a(fr, l.vu)) { "v" (l.version) " · " (l.systeme) }
+                            }
                         } @else {
                             span.discret { (t(fr, "non connecté", "not signed in")) }
                         }
@@ -1336,6 +1350,31 @@ pub async fn skin(
     }
 }
 
+#[derive(Deserialize)]
+pub struct Equipement {
+    csrf: String,
+    mc: String,
+    id: String,
+    porter: String,
+}
+
+/// `POST /account/cosmetic` : équipe ou retire un cosmétique (mistly.cc garde la tenue).
+pub async fn cosmetique(State(etat): State<Arc<Etat>>, entetes: HeaderMap, Form(f): Form<Equipement>) -> Response {
+    let fr = francais(&entetes);
+    let Some(s) = formulaire_ok(&etat, &entetes, &f.csrf) else {
+        return refuse(fr);
+    };
+    if !etat.debit.compter(Sorte::Page, &adresse(&entetes)) {
+        return redirection("/");
+    }
+    let id_ok = !f.id.is_empty() && f.id.len() <= 40 && f.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    let Some((pseudo, _)) = profil::comptes_minecraft(&s.compte).into_iter().find(|(p, _)| *p == f.mc).filter(|_| id_ok) else {
+        return redirection("/");
+    };
+    let ok = profil::equiper(&etat, &s.compte, &pseudo, &f.id, f.porter == "1").await;
+    redirection(&format!("/?mc={pseudo}&msg={}", if ok { "outfit" } else { "outfit_failed" }))
+}
+
 pub async fn renommer(
     State(etat): State<Arc<Etat>>,
     entetes: HeaderMap,
@@ -1542,6 +1581,7 @@ pub async fn exporter(State(etat): State<Arc<Etat>>, entetes: HeaderMap) -> Resp
         "signed_in_launchers": etat.stockage.connexions_actives(&c.id),
         "launcher_telemetry": c.telemetrie,
         "launcher_sync": c.synchro,
+        "launcher": c.launcher.as_ref().map(|l| serde_json::json!({ "version": l.version, "os": l.systeme, "seen": l.vu })),
         "launcher_sync_data": etat.stockage.lire_synchro(&c.id).map(|s| serde_json::json!({ "updated": s.maj, "device": s.appareil, "data": s.donnees })),
     });
     (

@@ -24,6 +24,10 @@
 //! 4. `POST /oauth/token` (`grant_type=refresh_token`, `refresh_token`, `client_id`) pour un nouveau.
 //! 5. `POST /oauth/revoke` (`token`) à la déconnexion.
 //!
+//! mistly.cc (client `mistly-web`, connexion du bug tracker) suit le même chemin, avec une seule
+//! adresse de retour exacte (`<site>/bugs/auth/callback`, en https) et sans jeton de
+//! rafraîchissement : il ne reçoit qu'un jeton d'accès, le temps d'ouvrir sa propre session.
+//!
 //! Le jeton d'accès porte `sub` (Mist ID), `name`, et `mc` : les pseudos hors ligne liés et leur
 //! UUID. mistly.cc le vérifie avec la clé publique seule (`aud` = `mistly`).
 //! `GET /api/me` et `POST /api/minecraft { "name" }` (lier un pseudo depuis le launcher) prennent
@@ -55,12 +59,34 @@ pub const DUREE_ACCES: u64 = 15 * 60;
 pub struct Application {
     pub id: &'static str,
     pub nom: &'static str,
+    pub retour: Retour,
+    /// Reçoit un jeton de rafraîchissement (une connexion qui dure, listée sur la page du compte).
+    pub rafraichir: bool,
 }
 
-pub const APPLICATIONS: [Application; 1] = [Application { id: "mistly-launcher", nom: "Mistly Launcher" }];
+/// Où une application peut revenir.
+pub enum Retour {
+    /// Application installée : `http://127.0.0.1:<port>/callback` (voir [`retour_valide`]).
+    Boucle,
+    /// Ce chemin du site Mistly (`MISTID_SITE`, toujours en https), exactement.
+    Site(&'static str),
+}
+
+pub const APPLICATIONS: [Application; 2] = [
+    Application { id: "mistly-launcher", nom: "Mistly Launcher", retour: Retour::Boucle, rafraichir: true },
+    Application { id: "mistly-web", nom: "mistly.cc", retour: Retour::Site("/bugs/auth/callback"), rafraichir: false },
+];
 
 fn application(id: &str) -> Option<&'static Application> {
     APPLICATIONS.iter().find(|a| a.id == id)
+}
+
+/// L'adresse de retour est-elle exactement celle permise à cette application ?
+fn retour_permis(app: &Application, site: &str, uri: &str) -> bool {
+    match app.retour {
+        Retour::Boucle => retour_valide(uri),
+        Retour::Site(chemin) => site.starts_with("https://") && uri.strip_prefix(site) == Some(chemin),
+    }
 }
 
 /// Adresse de retour du launcher : exactement `http://127.0.0.1:<port>/callback` (RFC 8252 §7.3),
@@ -108,7 +134,7 @@ pub async fn autoriser(State(etat): State<Arc<Etat>>, Query(a): Query<Autorisati
     let (Some(client), Some(retour), Some(etat_app), Some(defi)) = (a.client_id, a.redirect_uri, a.state, a.code_challenge) else {
         return invalide();
     };
-    if application(&client).is_none() || !retour_valide(&retour) {
+    if !application(&client).is_some_and(|a| retour_permis(a, &etat.config.site, &retour)) {
         return invalide();
     }
     if a.response_type.as_deref() != Some("code") || a.code_challenge_method.as_deref() != Some("S256") || !defi_valide(&defi) || !etat_valide(&etat_app) {
@@ -130,9 +156,10 @@ pub struct Suite {
 pub async fn continuer(State(etat): State<Arc<Etat>>, Query(s): Query<Suite>, entetes: HeaderMap) -> Response {
     let fr = francais(&entetes);
     let Some((id, d)) = s.demande.and_then(|id| etat.stockage.demande(&id).map(|d| (id, d))) else {
-        return pages::erreur(fr, StatusCode::BAD_REQUEST, t(fr, "Cette demande a expiré : recommence depuis le launcher.", "This request expired: start again from the launcher."));
+        return pages::erreur(fr, StatusCode::BAD_REQUEST, t(fr, "Cette demande a expiré : recommence la connexion.", "This request expired: start signing in again."));
     };
     let app = application(&d.client).map_or("?", |a| a.nom);
+    let installee = application(&d.client).is_some_and(|a| a.rafraichir);
     let Some(session) = pages::connecte(&etat, &entetes) else {
         let msg = s.msg.as_deref().filter(|m| *m == "login_failed").map(|_| (false, t(fr, "La connexion a échoué. Réessaie.", "Sign-in failed. Try again.")));
         return pages::page_connexion(&etat, fr, Some((&id, app)), msg);
@@ -177,10 +204,15 @@ pub async fn continuer(State(etat): State<Arc<Etat>>, Query(s): Query<Suite>, en
             ul.droits {
                 (droit(pages::icone::utilisateur(), t(fr, "Voir ton profil", "See your profile"),
                     t(fr, "Ton nom, ton @nom d'utilisateur et tes comptes Minecraft.", "Your name, your @username and your Minecraft accounts.")))
-                (droit(pages::icone::lien(), t(fr, "Lier ton compte Minecraft", "Link your Minecraft account"),
-                    t(fr, "Le pseudo hors ligne avec lequel tu joues, ou ton compte premium (vérifié par Mojang).", "The offline username you play with, or your premium account (verified by Mojang).")))
-                (droit(pages::icone::amis(), t(fr, "Te connecter au réseau Mistly", "Sign you in to the Mistly network"),
-                    t(fr, "Amis, messages et statut en ligne.", "Friends, messages and online status.")))
+                @if installee {
+                    (droit(pages::icone::lien(), t(fr, "Lier ton compte Minecraft", "Link your Minecraft account"),
+                        t(fr, "Le pseudo hors ligne avec lequel tu joues, ou ton compte premium (vérifié par Mojang).", "The offline username you play with, or your premium account (verified by Mojang).")))
+                    (droit(pages::icone::amis(), t(fr, "Te connecter au réseau Mistly", "Sign you in to the Mistly network"),
+                        t(fr, "Amis, messages et statut en ligne.", "Friends, messages and online status.")))
+                } @else {
+                    (droit(pages::icone::alerte(), t(fr, "Signaler des bugs en ton nom", "Report bugs under your name"),
+                        t(fr, "Ton nom s'affiche sur les bugs que tu signales. Rien d'autre n'est gardé.", "Your name shows on the bugs you report. Nothing else is kept.")))
+                }
             }
             div.choix {
                 (decision("0", "secondaire", t(fr, "Refuser", "Deny")))
@@ -212,7 +244,7 @@ pub async fn decision(State(etat): State<Arc<Etat>>, entetes: HeaderMap, Form(f)
         return pages::erreur(fr, StatusCode::FORBIDDEN, t(fr, "Session expirée.", "Session expired."));
     };
     let Some(d) = etat.stockage.prendre_demande(&f.demande) else {
-        return pages::erreur(fr, StatusCode::BAD_REQUEST, t(fr, "Cette demande a expiré : recommence depuis le launcher.", "This request expired: start again from the launcher."));
+        return pages::erreur(fr, StatusCode::BAD_REQUEST, t(fr, "Cette demande a expiré : recommence la connexion.", "This request expired: start signing in again."));
     };
     let etat_app = crate::outils::encoder(&d.etat);
     if f.accepter != "1" {
@@ -292,6 +324,10 @@ pub async fn jeton(State(etat): State<Arc<Etat>>, entetes: HeaderMap, Form(f): F
             let Some(compte) = etat.stockage.compte(&c.compte).filter(|x| x.banni.is_none()) else {
                 return erreur_oauth(StatusCode::BAD_REQUEST, "invalid_grant");
             };
+            if !client.rafraichir {
+                // le site : un jeton d'accès seulement, rien qui dure
+                return Json(json!({ "access_token": jeton_acces(&etat, &compte, client.id), "token_type": "Bearer", "expires_in": DUREE_ACCES })).into_response();
+            }
             let Some(r) = etat.stockage.emettre(&compte.id, client.id, None) else {
                 return erreur_oauth(StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable");
             };
@@ -335,6 +371,11 @@ pub(crate) fn porteur(etat: &Etat, entetes: &HeaderMap) -> Option<(Compte, Strin
         return None;
     }
     let client = r["client_id"].as_str()?.to_string();
+    // seulement les applications installées (le launcher) : un jeton fait pour mistly.cc (connexion
+    // du bug tracker, ou envoyé par Mistly ID lui-même) ne lit ni ne change rien ici
+    if !APPLICATIONS.iter().any(|a| a.id == client && a.rafraichir) {
+        return None;
+    }
     let c = etat.stockage.compte(r["sub"].as_str()?)?;
     c.banni.is_none().then_some((c, client))
 }
@@ -465,6 +506,20 @@ mod tests {
         assert!(!retour_valide("http://127.0.0.1:53682@evil.com/callback"));
         assert!(!retour_valide("https://evil.com/callback"));
         assert!(!retour_valide("http://127.0.0.1:99999/callback"));
+    }
+
+    #[test]
+    fn retour_exact_du_site() {
+        let site = APPLICATIONS.iter().find(|a| a.id == "mistly-web").unwrap();
+        let launcher = APPLICATIONS.iter().find(|a| a.id == "mistly-launcher").unwrap();
+        assert!(retour_permis(site, "https://mistly.cc", "https://mistly.cc/bugs/auth/callback"));
+        assert!(!retour_permis(site, "https://mistly.cc", "https://mistly.cc/bugs/auth/callback?x=1"));
+        assert!(!retour_permis(site, "https://mistly.cc", "https://mistly.cc.evil.com/bugs/auth/callback"));
+        assert!(!retour_permis(site, "https://mistly.cc", "https://mistly.cc/admin"));
+        assert!(!retour_permis(site, "https://mistly.cc", "http://127.0.0.1:53682/callback"));
+        assert!(!retour_permis(site, "http://mistly.cc", "http://mistly.cc/bugs/auth/callback"));
+        assert!(!retour_permis(launcher, "https://mistly.cc", "https://mistly.cc/bugs/auth/callback"));
+        assert!(retour_permis(launcher, "https://mistly.cc", "http://127.0.0.1:53682/callback"));
     }
 
     #[test]

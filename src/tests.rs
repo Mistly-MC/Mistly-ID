@@ -566,6 +566,17 @@ async fn introduction_puis_synchronisation() {
     assert_eq!(v["enabled"], true);
     assert_eq!(v["data"]["reglages"]["langue"], "fr");
     assert_eq!(v["telemetry"], true);
+    // un jeton fait pour mistly.cc n'ouvre pas l'API de Mistly ID
+    let web = crate::oauth::jeton_acces(&etat, &c, "mistly-web");
+    let req = Request::builder().uri("/api/sync").header(header::AUTHORIZATION, format!("Bearer {web}")).body(Body::empty()).unwrap();
+    assert_eq!(envoyer(&etat, req).await.0, StatusCode::UNAUTHORIZED);
+    // la version du launcher : gardée et affichée ; une version étrange est refusée
+    let (s, _, _) = envoyer(&etat, api("PUT", r#"{"launcher":{"version":"0.5.3-dev.42","os":"Windows"}}"#)).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, _) = envoyer(&etat, api("PUT", r#"{"launcher":{"version":"<b>","os":"Windows"}}"#)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (_, _, json) = envoyer(&etat, api("GET", "")).await;
+    assert_eq!(serde_json::from_str::<Value>(&json).unwrap()["launcher"]["version"], "0.5.3-dev.42");
     // couper la synchronisation efface les données
     let (_, h, _) = envoyer(
         &etat,
@@ -584,5 +595,55 @@ async fn introduction_puis_synchronisation() {
         serde_json::from_str::<Value>(&json).unwrap()["data"],
         Value::Null
     );
+    let _ = std::fs::remove_dir_all(dossier);
+}
+
+#[tokio::test]
+async fn connexion_du_bug_tracker() {
+    let (etat, dossier) = etat();
+    let (compte, _) = etat
+        .stockage
+        .connexion(Fournisseur::Discord, "43", "Rose", true)
+        .unwrap();
+    let session = etat.stockage.ouvrir_session(&compte.id).unwrap();
+    let (_, csrf) = etat.stockage.session(&session).unwrap();
+    let cookie = format!("__Host-mistid={session}");
+    let retour = "https://site.invalid/bugs/auth/callback";
+    let demander = |redirection: &str| {
+        format!(
+            "/oauth/authorize?response_type=code&client_id=mistly-web&redirect_uri={}&state=etat5678&code_challenge={DEFI}&code_challenge_method=S256",
+            crate::outils::encoder(redirection)
+        )
+    };
+    // seulement l'adresse exacte du site : ni le launcher, ni un autre chemin
+    for faux in ["http://127.0.0.1:53682/callback", "https://site.invalid/admin", "https://site.invalid.evil/bugs/auth/callback"] {
+        let (s, _, _) = envoyer(&etat, get(&demander(faux), None)).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{faux}");
+    }
+    let (s, h, _) = envoyer(&etat, get(&demander(retour), None)).await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    let demande = parametre(&lieu(&h), "demande").unwrap();
+    // la CSP laisse le formulaire revenir sur le site
+    let (_, h, page) = envoyer(&etat, get(&lieu(&h), Some(&cookie))).await;
+    assert!(page.contains("mistly.cc") && page.contains("Report bugs"));
+    assert!(h.get("content-security-policy").unwrap().to_str().unwrap().contains("https://site.invalid"));
+    let corps = format!("csrf={csrf}&demande={demande}&accepter=1");
+    let (_, h, _) = envoyer(&etat, post("/oauth/decision", &corps, Some(&cookie), Some(URL))).await;
+    let lieu_retour = lieu(&h);
+    assert!(lieu_retour.starts_with(&format!("{retour}?code=")));
+    let code = parametre(&lieu_retour, "code").unwrap();
+    // un jeton d'accès seulement, qui n'ouvre pas l'API de Mistly ID
+    let corps = format!(
+        "grant_type=authorization_code&client_id=mistly-web&code={code}&redirect_uri={}&code_verifier={VERIFIEUR}",
+        crate::outils::encoder(retour)
+    );
+    let (s, _, json) = envoyer(&etat, post("/oauth/token", &corps, None, None)).await;
+    assert_eq!(s, StatusCode::OK, "{json}");
+    let v: Value = serde_json::from_str(&json).unwrap();
+    assert!(v["refresh_token"].is_null());
+    let acces = v["access_token"].as_str().unwrap();
+    let req = Request::builder().uri("/api/me").header(header::AUTHORIZATION, format!("Bearer {acces}")).body(Body::empty()).unwrap();
+    assert_eq!(envoyer(&etat, req).await.0, StatusCode::UNAUTHORIZED);
+    assert!(etat.stockage.applications(&compte.id).is_empty());
     let _ = std::fs::remove_dir_all(dossier);
 }

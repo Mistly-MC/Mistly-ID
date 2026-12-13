@@ -156,6 +156,21 @@ pub struct Compte {
     /// Date du dernier choix de `telemetrie` (le launcher garde le plus récent).
     #[serde(default)]
     pub telemetrie_at: u64,
+    /// Le dernier Mistly Launcher qui s'est synchronisé : version, système, quand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launcher: Option<Launcher>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Launcher {
+    pub version: String,
+    pub systeme: String,
+    pub vu: u64,
+}
+
+/// Une version du launcher (`0.5.3`, `0.5.3-dev.42`…) : rien d'autre n'est gardé.
+pub fn version_valide(v: &str) -> bool {
+    (1..=32).contains(&v.len()) && v.as_bytes()[0].is_ascii_digit() && v.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'))
 }
 
 /// Les données synchronisées d'un compte (`synchro/<id>.json`) : le launcher en décide le contenu
@@ -460,6 +475,13 @@ impl Stockage {
         t
     }
 
+    /// Le launcher qui vient de se synchroniser (version et système déjà vérifiés).
+    pub fn noter_launcher(&self, compte: &str, version: &str, systeme: &str) {
+        let _ = self.modifier_compte(compte, |c| {
+            c.launcher = Some(Launcher { version: version.to_string(), systeme: systeme.to_string(), vu: maintenant() });
+        });
+    }
+
     fn chemin_synchro(&self, compte: &str) -> Option<PathBuf> {
         // identifiant tiré au hasard (base64url) : jamais de chemin venu d'ailleurs
         let sur = !compte.is_empty()
@@ -589,6 +611,7 @@ impl Stockage {
             synchro: false,
             telemetrie: None,
             telemetrie_at: 0,
+            launcher: None,
         };
         *c.lien_mut(f) = Some(id_externe.to_string());
         d.index_liens.insert(cle, c.id.clone());
