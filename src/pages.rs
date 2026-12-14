@@ -827,15 +827,19 @@ async fn page_compte(
                 @if fournisseurs::actif(&etat.config, f) || c.lien(f).is_some() { (lien_fournisseur(f)) }
             }
             // mistly.cc : skins et cosmétiques toujours ; le bug tracker tant qu'il y est connecté
-            div.rang {
-                span.cle { span.logo { img src="/assets/icone.png" alt="" width="18" height="18"; } "mistly.cc" }
-                span.val.pile {
-                    span.badge.ok { (t(fr, "lié", "linked")) }
-                    span.version {
-                        @if c.site_vu > 0 { (t(fr, "bug tracker · ", "bug tracker · ")) (il_y_a(fr, c.site_vu)) }
-                        @else { (t(fr, "cosmétiques", "cosmetics")) }
+            // le détail sous le nom : la ligne garde sa place pour le badge et l'action
+            div.rang.service {
+                span.cle {
+                    span.logo { img src="/assets/icone.png" alt="" width="18" height="18"; }
+                    span.svc-nom {
+                        "mistly.cc"
+                        small {
+                            @if c.site_vu > 0 { (t(fr, "bug tracker · ", "bug tracker · ")) (il_y_a(fr, c.site_vu)) }
+                            @else { (t(fr, "skins et cosmétiques", "skins and cosmetics")) }
+                        }
                     }
                 }
+                span.badge.ok { (t(fr, "lié", "linked")) }
                 @if c.site_vu > 0 {
                     form method="post" action="/account/site/signout" {
                         input type="hidden" name="csrf" value=(csrf);
@@ -847,17 +851,22 @@ async fn page_compte(
             }
             @for app in crate::oauth::APPLICATIONS.iter().filter(|a| a.rafraichir) {
                 @let n = applications.iter().find(|(id, _)| id == app.id).map_or(0, |(_, n)| *n);
-                div.rang {
-                    span.cle { span.logo { img src="/assets/icone.png" alt="" width="18" height="18"; } (app.nom) }
-                    span.val.pile {
-                        @if n > 0 {
-                            span.badge.ok { (n) " " (t(fr, if n > 1 { "appareils" } else { "appareil" }, if n > 1 { "devices" } else { "device" })) }
-                            @if let Some(l) = c.launcher.as_ref().filter(|_| app.id == "mistly-launcher") {
-                                span.version title=(il_y_a(fr, l.vu)) { "v" (l.version) " · " (l.systeme) }
+                div.rang.service {
+                    span.cle {
+                        span.logo { img src="/assets/icone.png" alt="" width="18" height="18"; }
+                        span.svc-nom {
+                            (app.nom)
+                            small {
+                                @match c.launcher.as_ref().filter(|_| n > 0 && app.id == "mistly-launcher") {
+                                    Some(l) => { "v" (l.version) " · " (l.systeme) },
+                                    None if n > 0 => { (t(fr, "connecté", "signed in")) },
+                                    None => { (t(fr, "non connecté", "not signed in")) },
+                                }
                             }
-                        } @else {
-                            span.discret { (t(fr, "non connecté", "not signed in")) }
                         }
+                    }
+                    @if n > 0 {
+                        span.badge.ok { (n) " " (t(fr, if n > 1 { "appareils" } else { "appareil" }, if n > 1 { "devices" } else { "device" })) }
                     }
                     @if n > 0 {
                         form method="post" action="/account/signout-everywhere" {
@@ -874,13 +883,18 @@ async fn page_compte(
                 (t(fr, "Synchronisation", "Sync"))
                 @if c.synchro { span.badge.ok { (t(fr, "activée", "on")) } } @else { span.badge { (t(fr, "coupée", "off")) } }
             }
-            div.rang {
-                span.cle { span.logo { (icone::synchro()) } (t(fr, "Launcher", "Launcher")) }
-                span.val {
-                    @match (&c.synchro, &synchro) {
-                        (true, Some(sy)) => { (il_y_a(fr, sy.maj)) @if !sy.appareil.is_empty() { " · " (sy.appareil) } },
-                        (true, None) => span.discret { (t(fr, "en attente du launcher", "waiting for the launcher")) },
-                        _ => span.discret { (t(fr, "réglages gardés sur ce PC seulement", "settings kept on this PC only")) },
+            div.rang.service {
+                span.cle {
+                    span.logo { (icone::synchro()) }
+                    span.svc-nom {
+                        (t(fr, "Launcher", "Launcher"))
+                        small {
+                            @match (&c.synchro, &synchro) {
+                                (true, Some(sy)) => { (il_y_a(fr, sy.maj)) @if !sy.appareil.is_empty() { " · " (sy.appareil) } },
+                                (true, None) => { (t(fr, "en attente du launcher", "waiting for the launcher")) },
+                                _ => { (t(fr, "réglages gardés sur ce PC seulement", "settings kept on this PC only")) },
+                            }
+                        }
                     }
                 }
                 // le launcher de ce PC (protocole `mistly:`) se synchronise tout de suite

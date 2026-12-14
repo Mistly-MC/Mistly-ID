@@ -231,7 +231,7 @@ fn pose_assise(nom: &str, centre: Vec3) -> Option<Pose> {
     let (x, _, z) = centre;
     let droite = x < 0.0;
     if nom.starts_with("jambe") || nom.starts_with("pantalon") {
-        let balance = if droite { (8.0, 26.0) } else { (24.0, 6.0) };
+        let balance = if droite { (14.0, 32.0) } else { (30.0, 12.0) };
         Some(((x, 20.0, z), balance.0, 0.0, Some(balance)))
     } else if nom.starts_with("bras") || nom.starts_with("manche") {
         Some(((x, 10.0, z), -6.0, if droite { 4.0 } else { -4.0 }, None))
@@ -244,8 +244,8 @@ fn pose_assise(nom: &str, centre: Vec3) -> Option<Pose> {
 /// y vers le haut, les pieds debout à 0, l'avant vers -z. Le joueur est assis sur son bord avant.
 type Vec3 = (f32, f32, f32);
 const NUAGE: [(Vec3, Vec3); 15] = [
-    // le bord où il est assis : sous lui seulement (au-dessus des hanches), pas reculé
-    ((-10.0, 12.0, -2.6 - RECUL), (10.0, 13.2, 4.0)),
+    // le bord où il est assis : sous lui (au-dessus des hanches), derrière l'avant des cuisses
+    ((-10.0, 12.0, 0.5 - RECUL), (10.0, 13.2, 4.0)),
     ((-14.0, 4.0, 2.2), (14.0, 12.0, 16.0)),
     ((-17.0, 6.0, 4.0), (-13.0, 11.0, 14.0)),
     ((13.0, 5.0, 3.0), (17.0, 10.0, 12.0)),
@@ -434,7 +434,7 @@ mod tests {
         assert!(css.contains(".j-c .m-tete .f-avant img{left:-80px;top:-80px}"));
         assert!(!css.contains("NaN"));
         // assis : les jambes pendent depuis les hanches et se balancent
-        assert!(css.contains(".assis.j-c .m-jambe-d{transform:translate3d(-20px,40px,0px) rotateX(8deg) rotateZ(0deg) translate3d(0px,60px,0px)}"));
+        assert!(css.contains(".assis.j-c .m-jambe-d{transform:translate3d(-20px,40px,0px) rotateX(14deg) rotateZ(0deg) translate3d(0px,60px,0px)}"));
         assert!(css.contains("@keyframes bal-c-jambe-g{"));
         assert!(css.contains(".nb-0 .nf-dessus{"));
     }
