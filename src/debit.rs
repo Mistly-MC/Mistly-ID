@@ -30,6 +30,8 @@ pub enum Sorte {
     Pseudo,
     /// Échecs de l'API d'administration : 5 par heure, puis plus rien.
     EchecAdmin,
+    /// Recherches d'un joueur par son nom d'utilisateur (ajout d'un ami) : 20 par minute.
+    Recherche,
 }
 
 impl Sorte {
@@ -40,6 +42,7 @@ impl Sorte {
             Sorte::Creation => (3600, 5),
             Sorte::Pseudo => (3600, 10),
             Sorte::EchecAdmin => (3600, 5),
+            Sorte::Recherche => (60, 20),
         }
     }
 }
