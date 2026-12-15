@@ -144,6 +144,7 @@ pub fn routes(etat: Arc<Etat>) -> Router {
         .route("/oauth/token", post(oauth::jeton))
         .route("/oauth/revoke", post(oauth::revoquer))
         .route("/api/me", get(oauth::moi))
+        .route("/api/users/{nom}", get(oauth::chercher_utilisateur))
         .route("/api/minecraft", post(oauth::lier_pseudo).delete(oauth::delier_pseudo))
         .route("/api/minecraft/premium/challenge", post(oauth::defi_premium))
         .route("/api/minecraft/premium", post(oauth::lier_premium))

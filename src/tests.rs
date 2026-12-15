@@ -360,6 +360,34 @@ async fn administration() {
 }
 
 #[tokio::test]
+async fn chercher_un_joueur_par_son_nom() {
+    let (etat, dossier) = etat();
+    let (compte, _) = etat.stockage.connexion(Fournisseur::Discord, "7", "Lou", true).unwrap();
+    // sans compte Minecraft : trouvé, sans compte à ajouter
+    let (s, h, corps) = envoyer(&etat, get("/api/users/@LOU", None)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(h.get(header::CACHE_CONTROL).unwrap(), "no-store");
+    let v: serde_json::Value = serde_json::from_str(&corps).unwrap();
+    assert_eq!(v["username"], "lou");
+    assert!(v["minecraft"].is_null());
+    // un pseudo hors ligne : son UUID hors ligne
+    etat.stockage.ajouter_pseudo(&compte.id, "Lou_hl").unwrap();
+    let (_, _, corps) = envoyer(&etat, get("/api/users/lou", None)).await;
+    let v: serde_json::Value = serde_json::from_str(&corps).unwrap();
+    assert_eq!(v["minecraft"]["name"], "Lou_hl");
+    assert_eq!(v["minecraft"]["premium"], false);
+    assert_eq!(v["minecraft"]["uuid"], crate::outils::uuid_hors_ligne("Lou_hl"));
+    // rien d'autre ne sort du compte
+    assert!(!corps.contains(&compte.id) && !corps.contains("discord"));
+    // nom inconnu ou invalide
+    let (s, _, _) = envoyer(&etat, get("/api/users/personne", None)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _, _) = envoyer(&etat, get("/api/users/a%20b", None)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let _ = std::fs::remove_dir_all(dossier);
+}
+
+#[tokio::test]
 async fn profil_et_nom_d_utilisateur() {
     let (etat, dossier) = etat();
     let (compte, _) = etat

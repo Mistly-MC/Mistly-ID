@@ -33,7 +33,7 @@
 //! `GET /api/me` et `POST /api/minecraft { "name" }` (lier un pseudo depuis le launcher) prennent
 //! le jeton d'accès en `Authorization: Bearer`.
 
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Form, Json};
@@ -392,6 +392,33 @@ pub async fn moi(State(etat): State<Arc<Etat>>, entetes: HeaderMap) -> Response 
     let mc: Vec<Value> = c.pseudos.iter().map(|p| json!({ "name": p, "uuid": uuid_hors_ligne(p) })).collect();
     let premium: Vec<Value> = c.premium.iter().map(|p| json!({ "name": p.nom, "uuid": p.uuid })).collect();
     Json(json!({ "id": c.id, "name": c.nom, "username": c.utilisateur, "minecraft": mc, "premium": premium })).into_response()
+}
+
+/// `GET /api/users/{nom}` → `{ "username", "name", "minecraft": { "uuid", "name", "premium" } | null }` :
+/// le joueur que le launcher ajoute en ami par son nom d'utilisateur (`@nom`), et le compte
+/// Minecraft qui le représente sur le réseau Mistly (le premier compte premium prouvé, sinon le
+/// premier pseudo hors ligne). Rien d'autre (ni Google, ni Discord, ni les autres comptes).
+/// 404 pour un nom inconnu ou un compte banni ; 20 recherches par minute et par adresse.
+pub async fn chercher_utilisateur(State(etat): State<Arc<Etat>>, entetes: HeaderMap, Path(nom): Path<String>) -> Response {
+    if !etat.debit.compter(Sorte::Recherche, &adresse(&entetes)) {
+        return erreur_oauth(StatusCode::TOO_MANY_REQUESTS, "slow_down");
+    }
+    let introuvable = || (StatusCode::NOT_FOUND, Json(json!({ "error": "not_found" }))).into_response();
+    let nom = nom.trim().trim_start_matches('@').to_ascii_lowercase();
+    if !crate::stockage::utilisateur_valide(&nom) {
+        return introuvable();
+    }
+    let Some(c) = etat.stockage.par_utilisateur(&nom).filter(|c| c.banni.is_none()) else {
+        return introuvable();
+    };
+    let minecraft = c
+        .premium
+        .first()
+        .map(|p| json!({ "uuid": p.uuid, "name": p.nom, "premium": true }))
+        .or_else(|| c.pseudos.first().map(|p| json!({ "uuid": uuid_hors_ligne(p), "name": p, "premium": false })));
+    let mut r = Json(json!({ "username": c.utilisateur, "name": c.nom, "minecraft": minecraft })).into_response();
+    r.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+    r
 }
 
 /// `POST /api/minecraft/premium/challenge` → `{ "serverId": "<40 hex>" }` : le launcher rejoint ce

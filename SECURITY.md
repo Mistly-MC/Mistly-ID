@@ -27,6 +27,7 @@ La clé privée (`MISTID_SIGNING_KEY`) n'existe que dans Mistly ID ; elle est re
 
 - OAuth 2.0 pour applications natives (RFC 8252) : PKCE S256 **obligatoire**, adresse de retour exactement `http://127.0.0.1:<port>/callback` pour le launcher, exactement `<MISTID_SITE>/bugs/auth/callback` (https) pour mistly.cc (client `mistly-web`, connexion du bug tracker : jeton d'accès seulement, jamais de jeton de rafraîchissement). Une demande invalide s'arrête sur une page d'erreur : jamais de redirection ouverte.
 - L'API (`/api/me`, `/api/minecraft` et son `DELETE`, `/api/sync`, `/api/sync/wait`) n'accepte que les jetons d'une application installée (le launcher) : un jeton fait pour mistly.cc n'y lit ni n'y change rien.
+- `/api/users/{nom}` (ajout d'un ami par son `@nom`) est public mais limité à 20 recherches par minute et par adresse, et ne donne que le nom d'utilisateur, le nom affiché et un seul compte Minecraft (le premier premium, sinon le premier pseudo hors ligne) : jamais l'identifiant interne, Google, Discord ni les autres comptes. Un compte banni n'est pas trouvé.
 - Le joueur doit cliquer « Autoriser » (formulaire avec jeton anti-CSRF, page interdite en iframe).
 - Code : 60 s, usage unique, lié au client, à l'adresse de retour et au défi PKCE ; consommé même si l'échange échoue.
 - Jeton d'accès : JWT EdDSA (Ed25519), 15 min, `iss` et `aud` vérifiés ; seul `alg: EdDSA` est accepté.
