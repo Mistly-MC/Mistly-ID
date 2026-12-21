@@ -1,4 +1,23 @@
+<div align="center">
+
+<img src="https://mistly.cc/assets/icone.png" alt="Mistly" width="110" />
+
 # Mistly ID
+
+**Le compte Mistly, léger comme la brume.**
+
+Rendu côté serveur en Rust : connexion Google ou Discord, profil, comptes Minecraft rattachés.
+
+[![Mist ID](https://img.shields.io/badge/site-id.mistly.cc-8ab4f8?style=flat-square)](https://id.mistly.cc/)
+[![Rust](https://img.shields.io/badge/written%20in-Rust-orange?style=flat-square&logo=rust)](https://www.rust-lang.org/)
+[![axum](https://img.shields.io/badge/server-axum-6f9cff?style=flat-square)](https://github.com/tokio-rs/axum)
+[![Docker](https://img.shields.io/badge/deploy-Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](Dockerfile)
+[![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.mistly.cc)
+[![License](https://img.shields.io/badge/license-Misty%20(no%20resale)-blue?style=flat-square)](LICENSE.txt)
+
+[**Mist ID**](https://id.mistly.cc/) · [**Site**](https://mistly.cc/) · [**Sécurité**](SECURITY.md) · [**Discord**](https://discord.mistly.cc) · [**Contact**](mailto:hi@mistly.cc) · [**Launcher**](https://github.com/Mistly-MC/Mistly-Launcher)
+
+</div>
 
 Le compte Mistly (`https://id.mistly.cc`) : on se connecte avec **Google** ou **Discord**, et ce compte donne accès aux services Mistly (launcher, réseau Mistly, site). Les comptes Minecraft hors ligne y sont rattachés pour avoir le réseau Mistly sans pouvoir en abuser (un bannissement vise le Mist ID et ses comptes Google ou Discord, pas un pseudo qu'on change en 2 secondes).
 
