@@ -395,7 +395,7 @@ pub fn porte(id: &str, option: &str, skin: (&str, bool)) -> Option<Markup> {
         (nom, skin.0.to_string(), "")
     } else {
         let (nom, texture) = forme(id, option)?;
-        (nom, format!("/assets/{texture}"), id)
+        (nom, format!("/assets/{texture}?v={}", crate::pages::VERSION_STYLE.as_str()), id)
     };
     let m = modeles().iter().find(|m| m.nom == nom)?;
     Some(html! {

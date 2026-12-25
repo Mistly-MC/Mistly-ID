@@ -76,6 +76,9 @@ async fn securite(req: Request, next: Next) -> Response {
     // le skin d'un compte (et ses vignettes) : public chez Mojang, gardé par ce navigateur seulement
     let skin = ["/account/skin/", "/account/preview/"].iter().any(|p| req.uri().path().starts_with(p));
     let mut res = next.run(req).await;
+    // une erreur ne se garde pas : pendant un déploiement, l'ancienne version répond 404 pour un
+    // fichier de la nouvelle, et Cloudflare le garderait un jour
+    let trouve = res.status().is_success();
     let h = res.headers_mut();
     if let Some(csp) = CSP.get() {
         h.insert("content-security-policy", csp.clone());
@@ -93,9 +96,9 @@ async fn securite(req: Request, next: Next) -> Response {
     mettre("cross-origin-opener-policy", "same-origin");
     mettre("cross-origin-resource-policy", "same-origin");
     mettre("permissions-policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()");
-    if style {
+    if style && trouve {
         mettre("cache-control", "public, max-age=86400");
-    } else if skin {
+    } else if skin && trouve {
         mettre("cache-control", "private, max-age=600");
     } else {
         // rien d'un compte ne reste dans un cache
