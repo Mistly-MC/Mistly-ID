@@ -23,6 +23,8 @@ use crate::stockage::Fournisseur;
 use crate::{Etat, cle, config, debit, stockage};
 
 const URL: &str = "https://id.example";
+const PANEL: &str = "https://a0.example";
+const MOT_DE_PASSE: &str = "un-mot-de-passe-long";
 const RETOUR: &str = "http://127.0.0.1:53682/callback";
 const VERIFIEUR: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const DEFI: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
@@ -41,6 +43,7 @@ fn etat() -> (Arc<Etat>, std::path::PathBuf) {
         }),
         admin: Some("x".repeat(40)),
         admins: Vec::new(),
+        panel: PANEL.into(),
         dev: false,
     };
     let cle = cle::Cle::depuis_graine(&cle::Cle::nouvelle_graine()).unwrap();
@@ -49,10 +52,11 @@ fn etat() -> (Arc<Etat>, std::path::PathBuf) {
             config,
             stockage,
             cle,
-            http: crate::http(),
+            http: crate::http(false),
             debit: debit::Debit::default(),
             profil: Default::default(),
             appels: Default::default(),
+            panel: crate::panel::Panel::new(Some(MOT_DE_PASSE)),
         }),
         dossier,
     )
@@ -740,5 +744,69 @@ async fn synchroniser_depuis_le_profil() {
     // sans jeton anti-CSRF : refusé
     let (s, _, _) = envoyer(&etat, post("/account/sync-now", "csrf=faux", Some(&cookie), Some(URL))).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
+    let _ = std::fs::remove_dir_all(dossier);
+}
+
+/// Une requête vers l'adresse du tableau de bord.
+fn sur_panel(mut r: Request<Body>) -> Request<Body> {
+    r.headers_mut().insert(header::HOST, "a0.example".parse().unwrap());
+    r
+}
+
+#[tokio::test]
+async fn tableau_de_bord_sur_son_adresse() {
+    let (etat, dossier) = etat();
+    // l'adresse des comptes ne connaît pas le tableau de bord, et l'inverse
+    let mut r = get("/admin/login", None);
+    r.headers_mut().insert(header::HOST, "id.example".parse().unwrap());
+    assert_eq!(envoyer(&etat, r).await.0, StatusCode::NOT_FOUND);
+    for chemin in ["/oauth/authorize", "/api/me", "/.well-known/jwks.json", "/admin/api/stats"] {
+        let (s, h, _) = envoyer(&etat, sur_panel(get(chemin, None))).await;
+        assert_eq!((s, lieu(&h).as_str()), (StatusCode::SEE_OTHER, "/admin/login"), "{chemin}");
+    }
+    // la page de connexion : ses scripts seulement, jamais en cache
+    let (s, h, html) = envoyer(&etat, sur_panel(get("/admin/login", None))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(html.contains("/js/admin.js"));
+    let csp = h.get("content-security-policy").unwrap().to_str().unwrap();
+    assert!(csp.contains("script-src 'self';") && csp.contains("frame-ancestors 'none'"));
+    assert_eq!(h.get("cache-control").unwrap(), "no-store");
+    // mot de passe : origine exacte obligatoire, puis le bon mot de passe
+    let juste = format!("password={MOT_DE_PASSE}");
+    for origine in [None, Some(URL), Some("https://evil.example")] {
+        let (s, _, _) = envoyer(&etat, sur_panel(post("/admin/login", &juste, None, origine))).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+    }
+    let (_, h, _) = envoyer(&etat, sur_panel(post("/admin/login", "password=faux", None, Some(PANEL)))).await;
+    assert!(lieu(&h).starts_with("/admin/login?err=") && h.get(header::SET_COOKIE).is_none());
+    let (_, h, _) = envoyer(&etat, sur_panel(post("/admin/login", &juste, None, Some(PANEL)))).await;
+    assert_eq!(lieu(&h), "/admin");
+    let pose = h.get(header::SET_COOKIE).unwrap().to_str().unwrap();
+    assert!(pose.starts_with("__Host-mistly_staff=") && pose.contains("HttpOnly; Secure; SameSite=Strict"));
+    let cookie = pose.split(';').next().unwrap().to_string();
+    // connecté : le site ne répond pas ici, mais la page (et son formulaire de déconnexion) est là
+    let (s, _, html) = envoyer(&etat, sur_panel(get("/admin/players", Some(&cookie)))).await;
+    assert_eq!(s, StatusCode::BAD_GATEWAY);
+    let csrf = html.split("name=\"csrf\" value=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+    // cette session n'ouvre rien sur l'adresse des comptes
+    assert_eq!(envoyer(&etat, get("/admin", Some(&cookie))).await.0, StatusCode::NOT_FOUND);
+    // un formulaire sans le jeton anti-CSRF ne fait rien
+    let (_, h, _) = envoyer(&etat, sur_panel(post("/admin/logout", "csrf=faux", Some(&cookie), Some(PANEL)))).await;
+    assert!(lieu(&h).starts_with("/admin?err="));
+    assert_eq!(envoyer(&etat, sur_panel(get("/admin/players", Some(&cookie)))).await.0, StatusCode::BAD_GATEWAY);
+    // pas de chemin qui sort de /api/staff
+    let (s, _, _) = envoyer(&etat, sur_panel(get("/admin/../client/login", Some(&cookie)))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    // déconnexion : la session ne vaut plus rien
+    let (_, h, _) = envoyer(&etat, sur_panel(post("/admin/logout", &format!("csrf={csrf}"), Some(&cookie), Some(PANEL)))).await;
+    assert_eq!(lieu(&h), "/admin/login");
+    let (_, h, _) = envoyer(&etat, sur_panel(get("/admin/players", Some(&cookie)))).await;
+    assert_eq!(lieu(&h), "/admin/login");
+    // 5 mots de passe faux de suite : même le bon ne passe plus
+    for _ in 0..5 {
+        envoyer(&etat, sur_panel(post("/admin/login", "password=faux", None, Some(PANEL)))).await;
+    }
+    let (_, h, _) = envoyer(&etat, sur_panel(post("/admin/login", &juste, None, Some(PANEL)))).await;
+    assert!(lieu(&h).contains("err=Too%20many") && h.get(header::SET_COOKIE).is_none());
     let _ = std::fs::remove_dir_all(dossier);
 }

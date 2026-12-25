@@ -10,6 +10,7 @@ Report a vulnerability privately to hi@mistly.cc (no public issue).
 | Linked Google / Discord account | `comptes.json` | identifier only (`sub` for Google, Discord id): **no email, no real name, no token** |
 | Launcher refresh tokens | `jetons.json` | **SHA-256 hash** only |
 | Banned accounts | `bannis.json` | SHA-256 hashes of the Google / Discord identifiers |
+| Dashboard password (`ADMIN_PASSWORD`), dashboard sessions | memory | SHA-256 hashes, sessions lost on restart |
 | Website sessions, authorization codes, sign-ins in progress | memory | SHA-256 hashes, lost on restart |
 
 A copy of the files or of the memory therefore gives no usable token or session. Files are written atomically, with 600 permissions (folder 700), by a non-root user in the container.
@@ -43,6 +44,15 @@ The private key (`MISTID_SIGNING_KEY`) only exists in Mistly ID; it is removed f
 - Request body limited to 16 KiB, 30 s timeout per request.
 - Profile: the skin goes through `/account/skin/{pseudo}`, served only for the usernames of the signed-in account (not an open relay); 64×64 or 64×32 PNG checked, 64 KiB at most, kept 10 min in memory. The 3D player is made of CSS (generated classes, no inline style). Cosmetics are read from mistly.cc with a Mist ID access token signed for this account (client `mistly-id`, 15 min): no secret shared between the two services. Equipping or removing a cosmetic (`/account/cosmetic`, checked form) uses the same token: mistly.cc checks that the Minecraft account belongs to this Mist ID and that it may wear it.
 - Display names cleaned up: control characters, direction characters and combining marks ("zalgo") removed.
+
+## Team dashboard (`a0.mistly.cc`)
+
+- Served by this container, on its own address (`MISTID_PANEL_URL`). A request for that host never reaches the account pages, and the accounts host never serves the dashboard: separate cookies (`__Host-`), pages and CSP. Without `ADMIN_PASSWORD` (12 characters or more), that address answers 404.
+- Password removed from the environment once read, kept as a hash, compared in constant time. 5 wrong passwords block the address for 15 min, then twice as long each time (24 h at most).
+- Session: random token kept as a hash, `HttpOnly`, `Secure`, `SameSite=Strict`, closed after 5 min without activity and after 12 h in any case. Every form: exact `Origin` and an anti-CSRF token.
+- Scripts: one file from this address (`script-src 'self'`), nothing inline. Everything written by players is escaped. Never cached, never indexed, never framed.
+- The data stays on mistly.cc, which only gives it to requests signed with the Mist ID private key: EdDSA JWT, audience `mistly-staff` (a player's token is refused), 30 s, single use, tied to the exact method, path and body. mistly.cc only has the public key: it holds no staff password, session or page, and answers 404 to everyone else.
+- mistly.cc is not trusted with more than data: its answers are escaped, can only redirect inside the dashboard, and files are only ever downloaded, never displayed.
 
 ## Abuse
 

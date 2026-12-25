@@ -35,6 +35,9 @@ pub struct Config {
     pub admin: Option<String>,
     /// Les Mist ID de l'équipe (`MISTID_ADMINS`, séparés par des virgules) : la page `/admin`.
     pub admins: Vec<String>,
+    /// Adresse du tableau de bord de l'équipe, sans `/` final (`https://a0.mistly.cc`) : la seule où
+    /// il répond (voir `panel/mod.rs`).
+    pub panel: String,
     /// En local seulement : cookies sans `Secure` (http://localhost).
     pub dev: bool,
 }
@@ -56,8 +59,12 @@ impl Config {
             return Err("MISTID_URL doit commencer par https:// (MISTID_DEV=1 pour un essai en local)".into());
         }
         let site = var("MISTID_SITE").unwrap_or_else(|| "https://mistly.cc".into()).trim_end_matches('/').to_string();
-        if !site.starts_with("https://") {
+        if !dev && !site.starts_with("https://") {
             return Err("MISTID_SITE doit commencer par https://".into());
+        }
+        let panel = var("MISTID_PANEL_URL").unwrap_or_else(|| "https://a0.mistly.cc".into()).trim_end_matches('/').to_ascii_lowercase();
+        if (!dev && !panel.starts_with("https://")) || panel == url.to_ascii_lowercase() {
+            return Err("MISTID_PANEL_URL doit commencer par https:// et n'être pas MISTID_URL".into());
         }
         let admin = var("MISTID_ADMIN_TOKEN");
         if admin.as_ref().is_some_and(|a| a.len() < 32) {
@@ -74,6 +81,7 @@ impl Config {
             admins: var("MISTID_ADMINS")
                 .map(|v| v.split(',').map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect())
                 .unwrap_or_default(),
+            panel,
             dev,
         })
     }
