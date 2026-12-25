@@ -640,7 +640,7 @@ impl Stockage {
         let mut c = Compte {
             id: aleatoire(16),
             nom: if nom.is_empty() {
-                format!("Joueur {}", aleatoire(3))
+                format!("Player {}", aleatoire(3))
             } else {
                 nom
             },
@@ -1217,7 +1217,7 @@ impl Donnees {
             .take(15)
             .collect();
         if base.len() < 3 {
-            base = "joueur".into();
+            base = "player".into();
         }
         let libre = |u: &str| utilisateur_valide(u) && !self.index_utilisateurs.contains_key(u);
         if libre(&base) {
@@ -1277,6 +1277,7 @@ mod tests {
         assert_eq!(a.id, b.id);
         let c = s.connexion(Fournisseur::Google, "123", "", true).unwrap().0;
         assert_ne!(a.id, c.id);
+        assert!(c.nom.starts_with("Player ") && c.utilisateur == "player");
         // relu depuis le disque
         let s2 = Stockage::ouvrir(dossier.clone());
         assert_eq!(
