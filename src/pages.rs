@@ -757,6 +757,12 @@ pub struct Rappel {
     error: Option<String>,
 }
 
+/// Le nom d'un nouveau compte, que l'introduction propose de changer. Google n'en donne pas (on ne
+/// lui demande que l'identifiant) : « Player … », dans la langue de la page.
+fn nom_de_depart(fr: bool, nom: &str) -> String {
+    if nom.is_empty() { format!("{} {}", t(fr, "Joueur", "Player"), crate::outils::aleatoire(3)) } else { nom.to_string() }
+}
+
 /// `GET /login/{fournisseur}/callback` : retour de Google ou Discord.
 pub async fn rappel(
     State(etat): State<Arc<Etat>>,
@@ -814,9 +820,10 @@ pub async fn rappel(
     match en_cours.but {
         But::Connexion { demande } => {
             let creation = !etat.debit.bloque(Sorte::Creation, &ip);
+            let nom = nom_de_depart(fr, &identite.nom);
             let compte = match etat
                 .stockage
-                .connexion(f, &identite.id, &identite.nom, creation)
+                .connexion(f, &identite.id, &nom, creation)
             {
                 Ok((c, nouveau)) => {
                     if nouveau {
@@ -1385,4 +1392,16 @@ pub async fn exporter(State(etat): State<Arc<Etat>>, entetes: HeaderMap) -> Resp
         serde_json::to_string_pretty(&donnees).unwrap_or_default(),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nom_dans_la_langue_de_la_page() {
+        assert!(nom_de_depart(false, "").starts_with("Player "));
+        assert!(nom_de_depart(true, "").starts_with("Joueur "));
+        assert_eq!(nom_de_depart(false, "Léa"), "Léa");
+    }
 }
