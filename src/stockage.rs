@@ -165,6 +165,13 @@ pub struct Compte {
     /// Rôle admin : ouvre le tableau de bord de l'équipe, donné par un propriétaire.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub admin: bool,
+    /// Dernière connexion au tableau de bord de l'équipe (0 : jamais).
+    #[serde(default, skip_serializing_if = "nul")]
+    pub panel_vu: u64,
+}
+
+fn nul(n: &u64) -> bool {
+    *n == 0
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -486,6 +493,11 @@ impl Stockage {
         self.modifier_compte(compte, |c| c.admin = admin)
     }
 
+    /// Ce compte vient d'ouvrir le tableau de bord de l'équipe.
+    pub fn noter_panel(&self, compte: &str) {
+        let _ = self.modifier_compte(compte, |c| c.panel_vu = maintenant());
+    }
+
     /// mistly.cc vient de connecter ce compte (bug tracker).
     pub fn noter_site(&self, compte: &str) {
         let _ = self.modifier_compte(compte, |c| c.site_vu = maintenant());
@@ -640,6 +652,7 @@ impl Stockage {
             launcher: None,
             site_vu: 0,
             admin: false,
+            panel_vu: 0,
         };
         *c.lien_mut(f) = Some(id_externe.to_string());
         d.index_liens.insert(cle, c.id.clone());

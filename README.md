@@ -6,7 +6,7 @@
 
 **The Mistly account, light as the mist.**
 
-Rendered server-side in Rust: sign-in with Google or Discord, profile, linked Minecraft accounts.
+Rendered server-side in Rust: sign-in with Google or Discord, linked Minecraft accounts, connected services, and a wardrobe that shows every cosmetic on your own character. No script on the account pages.
 
 [![Mist ID](https://img.shields.io/badge/website-id.mistly.cc-8ab4f8?style=flat-square)](https://id.mistly.cc/)
 [![Rust](https://img.shields.io/badge/written%20in-Rust-orange?style=flat-square&logo=rust)](https://www.rust-lang.org/)

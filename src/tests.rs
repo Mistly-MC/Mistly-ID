@@ -885,3 +885,50 @@ async fn onglet_mist_id_et_role_admin() {
     assert!(!etat.stockage.compte(&bras).unwrap().admin);
     let _ = std::fs::remove_dir_all(dossier);
 }
+
+/// La page du compte : les services connectés (Mistly Admin pour les admins seulement) et les
+/// vignettes, réservées aux comptes Minecraft du Mist ID connecté.
+#[tokio::test]
+async fn page_du_compte() {
+    let (etat, dossier) = etat();
+    let (c, _) = etat.stockage.connexion(Fournisseur::Discord, "7", "Lea", true).unwrap();
+    etat.stockage.ajouter_pseudo(&c.id, "Lea_hl").unwrap();
+    etat.stockage.finir_intro(&c.id);
+    let session = etat.stockage.ouvrir_session(&c.id).unwrap();
+    let (_, csrf) = etat.stockage.session(&session).unwrap();
+    let cookie = format!("__Host-mistid={session}");
+
+    let (_, _, page) = envoyer(&etat, get("/", Some(&cookie))).await;
+    assert!(!page.contains("Mistly Admin") && !page.contains("<script") && !page.contains("style="));
+    assert!(page.contains(r#"id="o-garde" checked"#));
+
+    // admin, tableau de bord ouvert : la ligne et son bouton, jamais l'adresse secrète
+    etat.stockage.regler_admin(&c.id, true).unwrap();
+    let panel = etat.panel.ouvrir(&c.id);
+    let (_, _, page) = envoyer(&etat, get("/", Some(&cookie))).await;
+    assert!(page.contains("Mistly Admin") && page.contains("/account/dashboard/signout"));
+    assert!(!page.contains("secret-1234") && !page.contains(PANEL));
+    let (s, _, _) = envoyer(&etat, post("/account/dashboard/signout", "csrf=faux", Some(&cookie), Some(URL))).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert!(etat.panel.session(&panel, true).is_some());
+    let (_, h, _) = envoyer(&etat, post("/account/dashboard/signout", &format!("csrf={csrf}"), Some(&cookie), Some(URL))).await;
+    assert_eq!(lieu(&h), "/?msg=dashboard_out");
+    assert!(etat.panel.session(&panel, true).is_none());
+    // le message d'un service ouvre l'onglet des connexions
+    let (_, _, page) = envoyer(&etat, get("/?msg=dashboard_out", Some(&cookie))).await;
+    assert!(page.contains(r#"id="o-liens" checked"#) && page.contains("Mistly Admin is signed out."));
+
+    // « déconnecter partout » ferme aussi le tableau de bord
+    let panel = etat.panel.ouvrir(&c.id);
+    envoyer(&etat, post("/account/signout-everywhere", &format!("csrf={csrf}"), Some(&cookie), Some(URL))).await;
+    assert!(etat.panel.session(&panel, true).is_none());
+
+    // vignettes : les siennes seulement, en cache privé
+    let (s, h, _) = envoyer(&etat, get("/account/preview/Lea_hl/bunny", Some(&cookie))).await;
+    assert_eq!((s, h[header::CONTENT_TYPE].to_str().unwrap()), (StatusCode::OK, "image/png"));
+    assert!(h[header::CACHE_CONTROL].to_str().unwrap().starts_with("private"));
+    for (chemin, cookie) in [("/account/preview/Notch/bunny", Some(cookie.as_str())), ("/account/preview/Lea_hl/inconnu", Some(cookie.as_str())), ("/account/preview/Lea_hl/bunny", None)] {
+        assert_eq!(envoyer(&etat, get(chemin, cookie)).await.0, StatusCode::NOT_FOUND, "{chemin}");
+    }
+    let _ = std::fs::remove_dir_all(dossier);
+}

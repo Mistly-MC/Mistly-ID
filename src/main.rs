@@ -18,6 +18,7 @@
 
 mod admin;
 mod cle;
+mod compte;
 mod config;
 mod debit;
 mod fournisseurs;
@@ -29,6 +30,7 @@ mod panel;
 mod profil;
 mod scene;
 mod stockage;
+mod apercu;
 mod appels;
 mod synchro;
 mod tenue;
@@ -71,8 +73,8 @@ static CSP: std::sync::OnceLock<HeaderValue> = std::sync::OnceLock::new();
 /// En-têtes de sécurité de toutes les réponses.
 async fn securite(req: Request, next: Next) -> Response {
     let style = req.uri().path() == "/style.css" || req.uri().path().starts_with("/assets/");
-    // le skin d'un compte : public chez Mojang, gardé par ce navigateur seulement
-    let skin = req.uri().path().starts_with("/account/skin/");
+    // le skin d'un compte (et ses vignettes) : public chez Mojang, gardé par ce navigateur seulement
+    let skin = ["/account/skin/", "/account/preview/"].iter().any(|p| req.uri().path().starts_with(p));
     let mut res = next.run(req).await;
     let h = res.headers_mut();
     if let Some(csp) = CSP.get() {
@@ -135,6 +137,8 @@ pub fn routes(etat: Arc<Etat>) -> Router {
         .route("/account/username", post(pages::changer_utilisateur))
         .route("/account/premium/remove", post(pages::retirer_premium))
         .route("/account/skin/{pseudo}", get(pages::skin))
+        .route("/account/preview/{pseudo}/{id}", get(pages::apercu))
+        .route("/account/dashboard/signout", post(pages::deconnecter_panel))
         .route("/account/minecraft/add", post(pages::ajouter_pseudo))
         .route("/account/minecraft/remove", post(pages::retirer_pseudo))
         .route("/account/link/{fournisseur}", post(pages::lier))

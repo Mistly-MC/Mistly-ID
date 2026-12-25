@@ -33,8 +33,7 @@ use crate::outils::{
 };
 use crate::profil;
 use crate::scene;
-use crate::stockage::{But, Compte, DELAI_UTILISATEUR, Fournisseur, MAX_PSEUDOS, Refus};
-use crate::synchro::LANGUES;
+use crate::stockage::{But, Compte, Fournisseur, MAX_PSEUDOS, Refus};
 
 pub const COOKIE_SESSION: &str = "mistid";
 const COOKIE_LIEN: &str = "mistid-login";
@@ -61,11 +60,15 @@ pub const STYLE: &str = include_str!("../public/style.css");
 /// `style.css` et les règles du joueur en 3D (générées une fois).
 static FEUILLE: LazyLock<String> = LazyLock::new(|| {
     format!(
-        "{STYLE}\n/* joueur en 3D (profil.rs) */\n{}\n/* cosmétiques portés (tenue.rs) */\n{}\n",
+        "{STYLE}\n{}\n/* joueur en 3D (profil.rs) */\n{}\n/* cosmétiques portés (tenue.rs) */\n{}\n",
+        include_str!("../public/compte.css"),
         profil::css(),
         crate::tenue::css()
     )
 });
+
+/// L'empreinte de la feuille, dans son adresse : une nouvelle version n'attend pas la fin du cache.
+pub static VERSION_STYLE: LazyLock<String> = LazyLock::new(|| crate::outils::empreinte(FEUILLE.as_str()).chars().filter(char::is_ascii_alphanumeric).take(12).collect());
 
 pub async fn style() -> Response {
     (
@@ -161,16 +164,6 @@ pub mod icone {
     pub fn couronne() -> Markup {
         trait_(r#"<path d="M3 8l4 4 5-7 5 7 4-4-2 11H5z"/>"#)
     }
-    pub fn ailes() -> Markup {
-        trait_(
-            r#"<path d="M12 8c-2-4-7-5-10-3 1 5 4 8 10 9"/><path d="M12 8c2-4 7-5 10-3-1 5-4 8-10 9"/><path d="M12 8v12"/>"#,
-        )
-    }
-    pub fn patte() -> Markup {
-        trait_(
-            r#"<circle cx="6" cy="10" r="2"/><circle cx="10" cy="5.5" r="2"/><circle cx="14" cy="5.5" r="2"/><circle cx="18" cy="10" r="2"/><path d="M8 17c0-3 2-5 4-5s4 2 4 5a2.5 2.5 0 0 1-4 2 2.5 2.5 0 0 1-4-2z"/>"#,
-        )
-    }
     pub fn ecran() -> Markup {
         trait_(r#"<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>"#)
     }
@@ -198,6 +191,9 @@ pub mod icone {
     pub fn telecharger() -> Markup {
         trait_(r#"<path d="M12 4v11M7 10l5 5 5-5M4 20h16"/>"#)
     }
+    pub fn reglages() -> Markup {
+        trait_(r#"<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/>"#)
+    }
     pub fn sortie() -> Markup {
         trait_(r#"<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 17l5-5-5-5M15 12H4"/>"#)
     }
@@ -212,18 +208,8 @@ pub mod icone {
     }
 }
 
-/// Une page : à gauche le contenu, à droite le paysage (comme la connexion admin de mistly.cc).
-/// `large` : la page du compte, plus longue, dont la colonne est plus large.
-#[allow(clippy::too_many_arguments)]
-fn mise_en_page(
-    fr: bool,
-    titre: &str,
-    large: bool,
-    vitrine: Option<Markup>,
-    cote: Option<Markup>,
-    rafraichir: Option<&str>,
-    contenu: Markup,
-) -> Response {
+/// Une page : à gauche le contenu, à droite le paysage (comme la connexion du tableau de bord).
+pub fn gabarit(fr: bool, titre: &str, contenu: Markup) -> Response {
     let page = html! {
         (DOCTYPE)
         html lang=(t(fr, "fr", "en")) {
@@ -232,14 +218,12 @@ fn mise_en_page(
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 meta name="robots" content="noindex, nofollow";
                 meta name="color-scheme" content="dark";
-                // « Synchroniser » : la page se recharge seule (aucun script)
-                @if let Some(r) = rafraichir { meta http-equiv="refresh" content=(r); }
                 title { (titre) " · Mistly ID" }
                 link rel="icon" href="/assets/icone.png";
                 link rel="preload" href="/assets/Geist-latin.woff2" as="font" type="font/woff2" crossorigin;
-                link rel="stylesheet" href="/style.css";
+                link rel="stylesheet" href={ "/style.css?v=" (VERSION_STYLE.as_str()) };
             }
-            body class=[large.then_some("large")] {
+            body {
                 div.lg {
                     section.lg-side {
                         a.lg-host href="/" { "id.mistly.cc" }
@@ -252,24 +236,15 @@ fn mise_en_page(
                     }
                     div.lg-art {
                         div.lg-sky aria-hidden="true" { (PreEscaped(SCENE.as_str())) }
-                        @if let Some(v) = vitrine { (v) }
                         p.lg-quote aria-hidden="true" { "Light as the mist." }
                     }
-                    @if let Some(x) = cote { aside.lg-cote { (x) } }
                 }
             }
         }
     };
     let mut res = page.into_response();
-    res.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("text/html; charset=utf-8"),
-    );
+    res.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
     res
-}
-
-pub fn gabarit(fr: bool, titre: &str, contenu: Markup) -> Response {
-    mise_en_page(fr, titre, false, None, None, None, contenu)
 }
 
 /// Le logo et « Mistly ID », en haut des petites pages.
@@ -352,6 +327,11 @@ pub struct Message {
     sync: Option<u64>,
     /// le compte Minecraft affiché (pseudo)
     mc: Option<String>,
+    /// le cosmétique essayé, sans l'équiper
+    #[serde(rename = "try")]
+    essai: Option<String>,
+    /// « back » : le joueur vu de dos
+    view: Option<String>,
 }
 
 /// Messages connus seulement (jamais de texte venu de l'adresse).
@@ -489,6 +469,7 @@ pub(crate) fn message(fr: bool, code: &str) -> Option<(bool, &'static str)> {
             },
         ),
         "site_out" => (true, t(fr, "mistly.cc est déconnecté.", "mistly.cc is signed out.")),
+        "dashboard_out" => (true, t(fr, "Mistly Admin est déconnecté.", "Mistly Admin is signed out.")),
         "site_fail" => (false, t(fr, "mistly.cc ne répond pas : réessaie dans un moment.", "mistly.cc isn't answering: try again in a moment.")),
         "syncing" => (true, t(fr, "Synchronisation avec ton launcher…", "Syncing with your launcher…")),
         "synced" => (true, t(fr, "Launcher synchronisé.", "Launcher synced.")),
@@ -594,13 +575,14 @@ pub async fn accueil(
         Some(s) if !s.compte.intro => crate::intro::page(fr, &s, 1, None, &Default::default(), msg),
         Some(s) => {
             // « Synchroniser » : fait, en attente du launcher (la page se recharge), ou sans réponse
-            let (msg, rafraichir) = match q.sync {
-                Some(t) if etat.appels.fait(&s.compte.id) >= t => (message(fr, "synced"), None),
-                Some(t) if maintenant().saturating_sub(t) < 25 => (message(fr, "syncing"), Some(format!("2;url=/?sync={t}"))),
-                Some(_) => (message(fr, "sync_silent"), None),
-                None => (msg, None),
+            let (code, rafraichir) = match q.sync {
+                Some(t) if etat.appels.fait(&s.compte.id) >= t => ("synced", None),
+                Some(t) if maintenant().saturating_sub(t) < 25 => ("syncing", Some(format!("2;url=/?sync={t}"))),
+                Some(_) => ("sync_silent", None),
+                None => (q.msg.as_deref().unwrap_or(""), None),
             };
-            page_compte(&etat, fr, &s, msg, q.mc.as_deref(), rafraichir.as_deref()).await
+            let demande = crate::compte::Demande { code, message: message(fr, code), mc: q.mc.as_deref(), essai: q.essai.as_deref(), dos: q.view.as_deref() == Some("back"), rafraichir: rafraichir.as_deref() };
+            crate::compte::page(&etat, fr, &s, demande).await
         }
         None => page_connexion(&etat, fr, None, msg),
     }
@@ -663,12 +645,6 @@ pub fn page_connexion(
 }
 
 /// Thèmes du launcher, dans l'ordre de `Reglages::theme`.
-const THEMES: [(&str, &str); 3] = [
-    ("Brume (clair)", "Mist (light)"),
-    ("Nuit (sombre)", "Night (dark)"),
-    ("Comme Windows", "Like Windows"),
-];
-
 /// « il y a 5 min », « il y a 2 j »…
 pub(crate) fn il_y_a(fr: bool, quand: u64) -> String {
     let s = maintenant().saturating_sub(quand);
@@ -695,407 +671,6 @@ fn bandeau(msg: Option<(bool, &str)>) -> Markup {
             }
         }
     }
-}
-
-async fn page_compte(
-    etat: &Etat,
-    fr: bool,
-    s: &Connecte,
-    msg: Option<(bool, &str)>,
-    choix: Option<&str>,
-    rafraichir: Option<&str>,
-) -> Response {
-    let c = &s.compte;
-    let csrf = &s.csrf;
-    let applications = etat.stockage.applications(&c.id);
-    let synchro = if c.synchro {
-        etat.stockage.lire_synchro(&c.id)
-    } else {
-        None
-    };
-    let comptes = profil::comptes_minecraft(c);
-    let choisi = choix
-        .and_then(|n| comptes.iter().find(|(p, _)| p.eq_ignore_ascii_case(n)))
-        .or(comptes.first())
-        .cloned();
-    let (skin, cosmetiques) = match &choisi {
-        Some((p, _)) => tokio::join!(profil::skin(etat, p), profil::cosmetiques(etat, c, p)),
-        None => (None, None),
-    };
-    let url_skin = |p: &str| format!("/account/skin/{p}");
-    // jours avant le prochain changement de nom d'utilisateur (le premier est libre)
-    let attente = (c.utilisateur_change != 0)
-        .then(|| (c.utilisateur_change + DELAI_UTILISATEUR).saturating_sub(maintenant()))
-        .filter(|r| *r > 0)
-        .map(|r| r.div_ceil(86_400));
-    let total = cosmetiques
-        .as_ref()
-        .map_or(0, |l| l.iter().filter(|x| !x.desactive).count());
-    let debloques = cosmetiques.as_ref().map_or(0, |l| {
-        l.iter().filter(|x| x.debloque && !x.desactive).count()
-    });
-    // le paysage : le launcher à télécharger, le joueur en 3D, ses cosmétiques
-    let vitrine = Some(html! {
-        div.vitrine {
-            div.vitrine-haut {
-                span.vitrine-app { img src="/assets/icone.png" alt="" width="22" height="22"; span { "Mistly Launcher" } }
-                a.pilule href={ (SITE) "/download/setup" } { (icone::telecharger()) "Windows" }
-                a.pilule href={ (SITE) "/download/linux" } { (icone::telecharger()) "Linux" }
-                a.pilule.bug href={ (SITE) "/report-bug" } { (icone::alerte()) (t(fr, "Signaler un bug", "Report a bug")) }
-            }
-            div.vitrine-joueur {
-                @match (&choisi, &skin) {
-                    (Some((p, premium)), Some(sk)) => {
-                        @let portes: Vec<maud::Markup> = cosmetiques.iter().flatten().filter(|x| x.equipe).filter_map(|x| crate::tenue::porte(&x.id, &x.teinte)).collect();
-                        div.scene3d aria-hidden="true" { (profil::joueur(&url_skin(p), sk, &portes)) }
-                        p.vitrine-nom {
-                            (p)
-                            @if *premium { span.badge.ok { (t(fr, "premium", "premium")) } } @else { span.badge { (t(fr, "hors ligne", "offline")) } }
-                        }
-                    }
-                    _ => p.vitrine-vide { (t(fr, "Lie un compte Minecraft pour voir ton skin ici.", "Link a Minecraft account to see your skin here.")) },
-                }
-            }
-            section.vitrine-cosm {
-                h2 {
-                    (t(fr, "Cosmétiques", "Cosmetics"))
-                    @if cosmetiques.is_some() { span.compte { (debloques) " / " (total) } }
-                }
-                @match (&choisi, &cosmetiques) {
-                    (None, _) => p.texte { (t(fr, "Lie un compte Minecraft pour voir tes cosmétiques Mistly.", "Link a Minecraft account to see your Mistly cosmetics.")) },
-                    (Some(_), None) => p.texte.err { (icone::alerte()) (t(fr, "Les cosmétiques ne répondent pas : réessaie dans un moment.", "Cosmetics aren't answering: try again in a moment.")) },
-                    (Some((pseudo, _)), Some(liste)) => {
-                        div.cosmetiques {
-                            @for x in liste.iter().filter(|x| !x.desactive) {
-                                // un clic équipe ou retire (ceux qui ne sont pas débloqués ne font rien)
-                                form method="post" action="/account/cosmetic" {
-                                input type="hidden" name="csrf" value=(csrf);
-                                input type="hidden" name="mc" value=(pseudo);
-                                input type="hidden" name="id" value=(x.id);
-                                input type="hidden" name="porter" value=(if x.equipe { "0" } else { "1" });
-                                button type="submit" disabled[!x.debloque] class={ "cosm" @if x.equipe { " equipe" } @else if !x.debloque { " verrou" } }
-                                    title=(if x.equipe { t(fr, "Retirer", "Take off") } else if x.debloque { t(fr, "Équiper", "Equip") } else { t(fr, "Pas encore débloqué", "Not unlocked yet") }) {
-                                    span.cosm-ic {
-                                        @match x.place.as_str() { "head" => (icone::couronne()), "wings" => (icone::ailes()), "pet" => (icone::patte()), _ => (icone::cape()) }
-                                    }
-                                    span.cosm-txt {
-                                        span.cosm-nom { (x.nom) }
-                                        span.etat {
-                                            @if x.equipe { (icone::coche()) (t(fr, "Équipé", "Equipped")) }
-                                            @else if x.debloque { (t(fr, "Débloqué", "Unlocked")) }
-                                            @else { (icone::cadenas()) (t(fr, "Verrouillé", "Locked")) }
-                                        }
-                                    }
-                                }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    });
-    let lien_fournisseur = |f: Fournisseur| {
-        html! {
-            div.rang {
-                span.cle { span class={ "logo " (f.code()) } { @match f { Fournisseur::Google => (icone::google()), Fournisseur::Discord => (icone::discord()) } } (f.nom()) }
-                span.val {
-                    @if c.lien(f).is_some() { span.badge.ok { (t(fr, "lié", "linked")) } } @else { span.discret { (t(fr, "non lié", "not linked")) } }
-                }
-                @if c.lien(f).is_some() {
-                    form method="post" action={ "/account/unlink/" (f.code()) } {
-                        input type="hidden" name="csrf" value=(csrf);
-                        button.lien-action type="submit" { (t(fr, "Retirer", "Remove")) }
-                    }
-                } @else {
-                    form method="post" action={ "/account/link/" (f.code()) } {
-                        input type="hidden" name="csrf" value=(csrf);
-                        button.lien-action type="submit" { (t(fr, "Lier", "Link")) }
-                    }
-                }
-            }
-        }
-    };
-    // colonne de droite : services connectés, cosmétiques, données
-    let cote = html! {
-        section.carte {
-            h2 { (t(fr, "Services connectés", "Connected services")) }
-            @for f in Fournisseur::TOUS {
-                @if fournisseurs::actif(&etat.config, f) || c.lien(f).is_some() { (lien_fournisseur(f)) }
-            }
-            // mistly.cc : skins et cosmétiques toujours ; le bug tracker tant qu'il y est connecté
-            // le détail sous le nom : la ligne garde sa place pour le badge et l'action
-            div.rang.service {
-                span.cle {
-                    span.logo { img src="/assets/icone.png" alt="" width="18" height="18"; }
-                    span.svc-nom {
-                        "mistly.cc"
-                        small {
-                            @if c.site_vu > 0 { (t(fr, "bug tracker · ", "bug tracker · ")) (il_y_a(fr, c.site_vu)) }
-                            @else { (t(fr, "skins et cosmétiques", "skins and cosmetics")) }
-                        }
-                    }
-                }
-                span.badge.ok { (t(fr, "lié", "linked")) }
-                @if c.site_vu > 0 {
-                    form method="post" action="/account/site/signout" {
-                        input type="hidden" name="csrf" value=(csrf);
-                        button.lien-action type="submit" { (t(fr, "Déconnecter", "Sign out")) }
-                    }
-                } @else {
-                    a.lien-action href={ (SITE) "/bugs" } { (t(fr, "Ouvrir", "Open")) }
-                }
-            }
-            @for app in crate::oauth::APPLICATIONS.iter().filter(|a| a.rafraichir) {
-                @let n = applications.iter().find(|(id, _)| id == app.id).map_or(0, |(_, n)| *n);
-                div.rang.service {
-                    span.cle {
-                        span.logo { img src="/assets/icone.png" alt="" width="18" height="18"; }
-                        span.svc-nom {
-                            (app.nom)
-                            small {
-                                @match c.launcher.as_ref().filter(|_| n > 0 && app.id == "mistly-launcher") {
-                                    Some(l) => { "v" (l.version) " · " (l.systeme) },
-                                    None if n > 0 => { (t(fr, "connecté", "signed in")) },
-                                    None => { (t(fr, "non connecté", "not signed in")) },
-                                }
-                            }
-                        }
-                    }
-                    @if n > 0 {
-                        span.badge.ok { (n) " " (t(fr, if n > 1 { "appareils" } else { "appareil" }, if n > 1 { "devices" } else { "device" })) }
-                    }
-                    @if n > 0 {
-                        form method="post" action="/account/signout-everywhere" {
-                            input type="hidden" name="csrf" value=(csrf);
-                            button.lien-action type="submit" { (t(fr, "Déconnecter", "Sign out")) }
-                        }
-                    }
-                }
-            }
-        }
-
-        section.carte {
-            h2 {
-                (t(fr, "Synchronisation", "Sync"))
-                @if c.synchro { span.badge.ok { (t(fr, "activée", "on")) } } @else { span.badge { (t(fr, "coupée", "off")) } }
-            }
-            div.rang.service {
-                span.cle {
-                    span.logo { (icone::synchro()) }
-                    span.svc-nom {
-                        (t(fr, "Launcher", "Launcher"))
-                        small {
-                            @match (&c.synchro, &synchro) {
-                                (true, Some(sy)) => { (il_y_a(fr, sy.maj)) @if !sy.appareil.is_empty() { " · " (sy.appareil) } },
-                                (true, None) => { (t(fr, "en attente du launcher", "waiting for the launcher")) },
-                                _ => { (t(fr, "réglages gardés sur ce PC seulement", "settings kept on this PC only")) },
-                            }
-                        }
-                    }
-                }
-                // le launcher de ce PC (protocole `mistly:`) se synchronise tout de suite
-                @if c.synchro {
-                    form method="post" action="/account/sync-now" {
-                        input type="hidden" name="csrf" value=(csrf);
-                        button.lien-action type="submit" title=(t(fr, "Le launcher ouvert se synchronise tout de suite", "The open launcher syncs right away")) { (t(fr, "Synchroniser", "Sync now")) }
-                    }
-                }
-                form method="post" action="/account/sync" {
-                    input type="hidden" name="csrf" value=(csrf);
-                    input type="hidden" name="valeur" value=(if c.synchro { "0" } else { "1" });
-                    button.lien-action type="submit" { (if c.synchro { t(fr, "Couper", "Turn off") } else { t(fr, "Activer", "Turn on") }) }
-                }
-            }
-            @if let Some(sy) = synchro.as_ref().filter(|_| c.synchro) {
-                @let r = &sy.donnees["reglages"];
-                @let langue = r["langue"].as_str().unwrap_or("");
-                @let theme = r["theme"].as_i64().unwrap_or(1);
-                details.rang {
-                    summary {
-                        span.cle { (t(fr, "Langue", "Language")) }
-                        span.val { (LANGUES.iter().find(|(l, _)| *l == langue).map_or("English", |(_, n)| *n)) }
-                        span.lien-action { (t(fr, "Modifier", "Edit")) }
-                    }
-                    form method="post" action="/account/launcher" class="ligne" {
-                        input type="hidden" name="csrf" value=(csrf);
-                        input type="hidden" name="cle" value="langue";
-                        select name="valeur" aria-label=(t(fr, "Langue", "Language")) {
-                            @for (code, nom) in LANGUES { option value=(code) selected[code == langue] { (nom) } }
-                        }
-                        button class="bouton petit" type="submit" { (t(fr, "Enregistrer", "Save")) }
-                    }
-                }
-                details.rang {
-                    summary {
-                        span.cle { (t(fr, "Thème", "Theme")) }
-                        span.val { (THEMES.get(theme as usize).map_or("", |th| t(fr, th.0, th.1))) }
-                        span.lien-action { (t(fr, "Modifier", "Edit")) }
-                    }
-                    form method="post" action="/account/launcher" class="ligne" {
-                        input type="hidden" name="csrf" value=(csrf);
-                        input type="hidden" name="cle" value="theme";
-                        select name="valeur" aria-label=(t(fr, "Thème", "Theme")) {
-                            @for (i, th) in THEMES.iter().enumerate() { option value=(i) selected[i as i64 == theme] { (t(fr, th.0, th.1)) } }
-                        }
-                        button class="bouton petit" type="submit" { (t(fr, "Enregistrer", "Save")) }
-                    }
-                }
-                div.rang {
-                    span.cle { (t(fr, "Profils", "Profiles")) }
-                    span.val { (sy.donnees["profils"].as_array().map_or(0, |l| l.len())) " " (t(fr, "gardés", "kept")) }
-                }
-            }
-            div.rang {
-                span.cle { (t(fr, "Statistiques", "Statistics")) }
-                span.val {
-                    @match c.telemetrie {
-                        Some(true) => span.badge.ok { (t(fr, "partagées", "shared")) },
-                        Some(false) => span.badge { (t(fr, "désactivées", "off")) },
-                        None => span.discret { (t(fr, "pas choisi", "not chosen")) },
-                    }
-                }
-                form method="post" action="/account/telemetry" {
-                    input type="hidden" name="csrf" value=(csrf);
-                    input type="hidden" name="valeur" value=(if c.telemetrie == Some(true) { "0" } else { "1" });
-                    button.lien-action type="submit" { (if c.telemetrie == Some(true) { t(fr, "Désactiver", "Turn off") } else { t(fr, "Partager", "Share") }) }
-                }
-            }
-        }
-
-        section.carte {
-            h2 { (t(fr, "Données", "Data")) }
-            div.rang {
-                span.cle { (t(fr, "Mes données", "My data")) }
-                span.val { "JSON" }
-                a.lien-action href="/account/export" { (t(fr, "Télécharger", "Download")) }
-            }
-            details.rang.danger {
-                summary {
-                    span.cle { (t(fr, "Supprimer mon Mist ID", "Delete my Mist ID")) }
-                    span.val {}
-                    span.lien-action { (t(fr, "Supprimer", "Delete")) }
-                }
-                form method="post" action="/account/delete" {
-                    input type="hidden" name="csrf" value=(csrf);
-                    p.texte { (t(fr, "Tape SUPPRIMER pour confirmer. C'est définitif.", "Type DELETE to confirm. This can't be undone.")) }
-                    div.ligne {
-                        input type="text" name="confirmation" required autocomplete="off" aria-label=(t(fr, "Confirmation", "Confirmation"));
-                        button class="bouton petit danger" type="submit" { (t(fr, "Supprimer", "Delete")) }
-                    }
-                }
-            }
-        }
-    };
-    mise_en_page(
-        fr,
-        t(fr, "Mon profil", "My profile"),
-        true,
-        vitrine,
-        Some(cote),
-        rafraichir,
-        html! {
-            header.cpt-tete {
-                @match &choisi {
-                    Some((p, _)) => (profil::tete(&url_skin(p))),
-                    None => img.logo-tete src="/assets/icone.png" alt="" width="44" height="44";,
-                }
-                div {
-                    h1 { (c.nom) }
-                    p { "@" (c.utilisateur) }
-                }
-                form method="post" action="/logout" {
-                    input type="hidden" name="csrf" value=(csrf);
-                    button.rond type="submit" aria-label=(t(fr, "Se déconnecter", "Sign out")) title=(t(fr, "Se déconnecter", "Sign out")) { (icone::sortie()) }
-                }
-            }
-            (bandeau(msg))
-
-            section.carte {
-                h2 { (t(fr, "Ton profil", "Your profile")) }
-                details.rang {
-                    summary {
-                        span.cle { (t(fr, "Nom affiché", "Display name")) }
-                        span.val { (c.nom) }
-                        span.lien-action { (t(fr, "Modifier", "Edit")) }
-                    }
-                    form method="post" action="/account/name" class="ligne" {
-                        input type="hidden" name="csrf" value=(csrf);
-                        input type="text" name="nom" value=(c.nom) maxlength="32" minlength="2" required aria-label=(t(fr, "Nom affiché", "Display name"));
-                        button class="bouton petit" type="submit" { (t(fr, "Enregistrer", "Save")) }
-                    }
-                }
-                details.rang {
-                    summary {
-                        span.cle { (t(fr, "Nom d'utilisateur", "Username")) }
-                        span.val { "@" (c.utilisateur) }
-                        span.lien-action { (t(fr, "Modifier", "Edit")) }
-                    }
-                    @if let Some(j) = attente {
-                        p.texte { (t(fr, "Tu pourras le changer dans ", "You can change it again in ")) (j) (t(fr, " jour(s).", " day(s).")) }
-                    } @else {
-                        form method="post" action="/account/username" class="ligne" {
-                            input type="hidden" name="csrf" value=(csrf);
-                            span.prefixe { "@" }
-                            input type="text" name="utilisateur" value=(c.utilisateur) maxlength="20" minlength="3" pattern="[a-z0-9_.]{3,20}" required spellcheck="false" autocapitalize="off" aria-label=(t(fr, "Nom d'utilisateur", "Username"));
-                            button class="bouton petit" type="submit" { (t(fr, "Enregistrer", "Save")) }
-                        }
-                        p.texte.petit { (t(fr, "3 à 20 caractères : a-z, 0-9, _ et point. Un changement tous les 7 jours.", "3 to 20 characters: a-z, 0-9, _ and dot. One change every 7 days.")) }
-                    }
-                }
-                div.rang {
-                    span.cle { "Mist ID" }
-                    span.val { code { (c.id) } }
-                }
-            }
-
-            section.carte {
-                h2 { (t(fr, "Comptes Minecraft", "Minecraft accounts")) }
-                @if !comptes.is_empty() {
-                    ul.liste {
-                        @for p in &c.premium {
-                            li {
-                                a.nom href={ "/?mc=" (p.nom) } aria-current=[choisi.as_ref().filter(|(n, _)| *n == p.nom).map(|_| "true")] {
-                                    (profil::tete(&url_skin(&p.nom))) (p.nom) span.badge.ok { (icone::coche()) (t(fr, "premium vérifié", "verified premium")) }
-                                }
-                                form method="post" action="/account/premium/remove" {
-                                    input type="hidden" name="csrf" value=(csrf);
-                                    input type="hidden" name="uuid" value=(p.uuid);
-                                    button.lien-action type="submit" { (t(fr, "Retirer", "Remove")) }
-                                }
-                            }
-                        }
-                        @for p in &c.pseudos {
-                            li {
-                                a.nom href={ "/?mc=" (p) } aria-current=[choisi.as_ref().filter(|(n, _)| n == p).map(|_| "true")] {
-                                    (profil::tete(&url_skin(p))) (p) span.badge { (t(fr, "hors ligne", "offline")) }
-                                }
-                                form method="post" action="/account/minecraft/remove" {
-                                    input type="hidden" name="csrf" value=(csrf);
-                                    input type="hidden" name="pseudo" value=(p);
-                                    button.lien-action type="submit" { (t(fr, "Retirer", "Remove")) }
-                                }
-                            }
-                        }
-                    }
-                }
-                @if c.pseudos.len() < MAX_PSEUDOS {
-                    form method="post" action="/account/minecraft/add" class="ligne" {
-                        input type="hidden" name="csrf" value=(csrf);
-                        input type="text" name="pseudo" placeholder=(t(fr, "Ajouter un pseudo hors ligne", "Add an offline username")) aria-label=(t(fr, "Pseudo hors ligne", "Offline username")) maxlength="16" minlength="3" pattern="[A-Za-z0-9_]{3,16}" required;
-                        button class="bouton petit" type="submit" { (t(fr, "Ajouter", "Add")) }
-                    }
-                }
-                p.texte.petit {
-                    (t(fr, "Premium : connecte-toi au Mist ID dans le Mistly Launcher avec ton compte Microsoft, Mojang le vérifie. Hors ligne : ",
-                          "Premium: sign in to your Mist ID in the Mistly Launcher with your Microsoft account, Mojang checks it. Offline: "))
-                    (MAX_PSEUDOS)
-                    (t(fr, " pseudos au plus.", " usernames at most."))
-                }
-            }
-
-        },
-    )
 }
 
 // ───────────── Connexion chez Google ou Discord ─────────────
@@ -1425,6 +1000,30 @@ pub async fn skin(
 }
 
 #[derive(Deserialize)]
+pub struct Apercu {
+    /// la couleur des ailes, ou l'épaule du Minime
+    o: Option<String>,
+}
+
+/// `GET /account/preview/{pseudo}/{id}` : la vignette d'un cosmétique, porté par un compte Minecraft
+/// du Mist ID connecté.
+pub async fn apercu(State(etat): State<Arc<Etat>>, Path((pseudo, id)): Path<(String, String)>, Query(q): Query<Apercu>, entetes: HeaderMap) -> Response {
+    let Some(s) = connecte(&etat, &entetes) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if !profil::comptes_minecraft(&s.compte).iter().any(|(p, _)| *p == pseudo) || !crate::tenue::connu(&id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    // liste fermée : une option inconnue ne remplit pas le cache
+    let option = q.o.filter(|o| crate::tenue::option_connue(&id, o)).unwrap_or_default();
+    let skin = profil::skin(&etat, &pseudo).await;
+    match etat.profil.apercus.vignette(&pseudo, skin, &id, &option).await {
+        Some(png) => ([(header::CONTENT_TYPE, "image/png")], png.to_vec()).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
 pub struct Equipement {
     csrf: String,
     mc: String,
@@ -1446,7 +1045,9 @@ pub async fn cosmetique(State(etat): State<Arc<Etat>>, entetes: HeaderMap, Form(
         return redirection("/");
     };
     let ok = profil::equiper(&etat, &s.compte, &pseudo, &f.id, f.porter == "1").await;
-    redirection(&format!("/?mc={pseudo}&msg={}", if ok { "outfit" } else { "outfit_failed" }))
+    // `id` : lettres, chiffres et `_` (vérifié plus haut) ; la page revient sur sa vignette
+    let vue = if f.porter == "1" && crate::tenue::dans_le_dos(&f.id) { "&view=back" } else { "" };
+    redirection(&format!("/?mc={pseudo}&msg={}{vue}#c-{}", if ok { "outfit" } else { "outfit_failed" }, f.id))
 }
 
 pub async fn renommer(
@@ -1617,6 +1218,15 @@ pub async fn deconnecter_site(
     }
 }
 
+/// Services connectés : ferme les sessions de ce Mist ID sur le tableau de bord de l'équipe.
+pub async fn deconnecter_panel(State(etat): State<Arc<Etat>>, entetes: HeaderMap, Form(c): Form<Csrf>) -> Response {
+    let Some(s) = formulaire_ok(&etat, &entetes, &c.csrf) else {
+        return refuse(francais(&entetes));
+    };
+    etat.panel.fermer_compte(&s.compte.id);
+    redirection("/?msg=dashboard_out")
+}
+
 pub async fn partout(
     State(etat): State<Arc<Etat>>,
     entetes: HeaderMap,
@@ -1627,6 +1237,7 @@ pub async fn partout(
         return refuse(fr);
     };
     etat.stockage.tout_revoquer(&s.compte.id, Some(&s.cookie));
+    etat.panel.fermer_compte(&s.compte.id);
     redirection("/?msg=everywhere")
 }
 
@@ -1683,6 +1294,8 @@ pub async fn exporter(State(etat): State<Arc<Etat>>, entetes: HeaderMap) -> Resp
         "launcher_telemetry": c.telemetrie,
         "launcher_sync": c.synchro,
         "mistly_cc_last_sign_in": c.site_vu,
+        "admin": c.admin,
+        "dashboard_last_sign_in": c.panel_vu,
         "launcher": c.launcher.as_ref().map(|l| serde_json::json!({ "version": l.version, "os": l.systeme, "seen": l.vu })),
         "launcher_sync_data": etat.stockage.lire_synchro(&c.id).map(|s| serde_json::json!({ "updated": s.maj, "device": s.appareil, "data": s.donnees })),
     });
