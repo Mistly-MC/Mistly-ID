@@ -198,9 +198,6 @@ pub mod icone {
     pub fn telecharger() -> Markup {
         trait_(r#"<path d="M12 4v11M7 10l5 5 5-5M4 20h16"/>"#)
     }
-    pub fn loupe() -> Markup {
-        trait_(r#"<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>"#)
-    }
     pub fn sortie() -> Markup {
         trait_(r#"<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 17l5-5-5-5M15 12H4"/>"#)
     }

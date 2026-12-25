@@ -29,7 +29,7 @@ const RETOUR: &str = "http://127.0.0.1:53682/callback";
 const VERIFIEUR: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const DEFI: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 
-fn etat() -> (Arc<Etat>, std::path::PathBuf) {
+pub fn etat() -> (Arc<Etat>, std::path::PathBuf) {
     let (stockage, dossier) = stockage::Stockage::temporaire();
     let config = config::Config {
         port: 0,
@@ -44,6 +44,7 @@ fn etat() -> (Arc<Etat>, std::path::PathBuf) {
         admin: Some("x".repeat(40)),
         admins: Vec::new(),
         panel: PANEL.into(),
+        chemin_panel: "secret-1234".into(),
         dev: false,
     };
     let cle = cle::Cle::depuis_graine(&cle::Cle::nouvelle_graine()).unwrap();
@@ -683,45 +684,6 @@ async fn connexion_du_bug_tracker() {
 }
 
 #[tokio::test]
-async fn page_de_l_equipe() {
-    let (mut etat, dossier) = etat();
-    let (chef, _) = etat.stockage.connexion(Fournisseur::Discord, "50", "Chef", true).unwrap();
-    let (joueur, _) = etat.stockage.connexion(Fournisseur::Discord, "51", "Joueur", true).unwrap();
-    Arc::get_mut(&mut etat).unwrap().config.admins = vec![chef.id.clone()];
-    let ouvrir = |id: &str| {
-        let session = etat.stockage.ouvrir_session(id).unwrap();
-        let (_, csrf) = etat.stockage.session(&session).unwrap();
-        (format!("__Host-mistid={session}"), csrf)
-    };
-    // un joueur ne voit pas la page (elle n'existe pas pour lui), ni ne peut bannir
-    let (cookie_j, csrf_j) = ouvrir(&joueur.id);
-    assert_eq!(envoyer(&etat, get("/admin", Some(&cookie_j))).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(envoyer(&etat, get("/admin", None)).await.0, StatusCode::NOT_FOUND);
-    let corps = format!("csrf={csrf_j}&id={}&raison=x", chef.id);
-    let (s, _, _) = envoyer(&etat, post("/admin/ban", &corps, Some(&cookie_j), Some(URL))).await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert!(etat.stockage.compte(&chef.id).unwrap().banni.is_none());
-    // l'équipe voit tout le monde, cherche, bannit (formulaire vérifié) et débannit
-    let (cookie, csrf) = ouvrir(&chef.id);
-    let (s, _, html) = envoyer(&etat, get("/admin", Some(&cookie))).await;
-    assert_eq!(s, StatusCode::OK);
-    assert!(html.contains("Joueur") && html.contains("Chef") && !html.contains("<script"));
-    let (_, _, html) = envoyer(&etat, get("/admin?q=joueur", Some(&cookie))).await;
-    assert!(html.contains(&joueur.id) && !html.contains(&format!("<code>{}</code>", chef.id)));
-    let corps = format!("csrf={csrf}&id={}&raison=spam", joueur.id);
-    let (s, _, _) = envoyer(&etat, post("/admin/ban", &corps, Some(&cookie), Some("https://evil.example"))).await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    let (_, h, _) = envoyer(&etat, post("/admin/ban", &corps, Some(&cookie), Some(URL))).await;
-    assert_eq!(lieu(&h), "/admin?msg=banned");
-    assert!(etat.stockage.compte(&joueur.id).unwrap().banni.is_some());
-    let corps = format!("csrf={csrf}&id={}", joueur.id);
-    let (_, h, _) = envoyer(&etat, post("/admin/unban", &corps, Some(&cookie), Some(URL))).await;
-    assert_eq!(lieu(&h), "/admin?msg=unbanned");
-    assert!(etat.stockage.compte(&joueur.id).unwrap().banni.is_none());
-    let _ = std::fs::remove_dir_all(dossier);
-}
-
-#[tokio::test]
 async fn synchroniser_depuis_le_profil() {
     let (etat, dossier) = etat();
     let (c, _) = etat.stockage.connexion(Fournisseur::Discord, "60", "Joueur", true).unwrap();
@@ -753,60 +715,173 @@ fn sur_panel(mut r: Request<Body>) -> Request<Body> {
     r
 }
 
+/// Un cookie posé par cette réponse, prêt à renvoyer.
+fn cookie_pose(h: &axum::http::HeaderMap, nom: &str) -> Option<String> {
+    h.get_all(header::SET_COOKIE).iter().filter_map(|v| v.to_str().ok()).find(|v| v.starts_with(nom) && !v.contains("Max-Age=0;")).map(|v| v.split(';').next().unwrap().to_string())
+}
+
+/// Le mot de passe juste : rend (cookie de l'étape, demande Mist ID).
+async fn mot_de_passe(etat: &Arc<Etat>) -> (String, String) {
+    let (_, h, _) = envoyer(etat, sur_panel(post("/secret-1234/login", &format!("password={MOT_DE_PASSE}"), None, Some(PANEL)))).await;
+    let vers = lieu(&h);
+    assert!(vers.starts_with(&format!("{URL}/oauth/continue?demande=")), "{vers}");
+    // le mot de passe seul n'ouvre aucune session
+    assert!(cookie_pose(&h, "__Host-mistly_staff=").is_none());
+    (cookie_pose(&h, "__Host-mistly_staff_step=").unwrap(), parametre(&vers, "demande").unwrap())
+}
+
+/// Ce compte accepte la demande sur id.mistly.cc : rend le chemin de retour vers le tableau de bord.
+async fn accepter(etat: &Arc<Etat>, compte: &str, demande: &str, accord: &str) -> String {
+    let session = etat.stockage.ouvrir_session(compte).unwrap();
+    let (_, csrf) = etat.stockage.session(&session).unwrap();
+    let corps = format!("csrf={csrf}&demande={demande}&accepter={accord}");
+    let (_, h, _) = envoyer(etat, post("/oauth/decision", &corps, Some(&format!("__Host-mistid={session}")), Some(URL))).await;
+    lieu(&h).strip_prefix(PANEL).unwrap().to_string()
+}
+
+/// Connexion complète : rend le cookie de session du tableau de bord.
+async fn entrer(etat: &Arc<Etat>, compte: &str) -> Option<String> {
+    let (etape, demande) = mot_de_passe(etat).await;
+    let vers = accepter(etat, compte, &demande, "1").await;
+    let (_, h, _) = envoyer(etat, sur_panel(get(&vers, Some(&etape)))).await;
+    cookie_pose(&h, "__Host-mistly_staff=")
+}
+
+fn csrf_de(html: &str) -> String {
+    html.split("name=\"csrf\" value=\"").nth(1).unwrap().split('"').next().unwrap().to_string()
+}
+
 #[tokio::test]
-async fn tableau_de_bord_sur_son_adresse() {
+async fn tableau_de_bord_a_son_adresse_secrete() {
     let (etat, dossier) = etat();
-    // l'adresse des comptes ne connaît pas le tableau de bord, et l'inverse
-    let mut r = get("/admin/login", None);
-    r.headers_mut().insert(header::HOST, "id.example".parse().unwrap());
-    assert_eq!(envoyer(&etat, r).await.0, StatusCode::NOT_FOUND);
-    for chemin in ["/oauth/authorize", "/api/me", "/.well-known/jwks.json", "/admin/api/stats"] {
-        let (s, h, _) = envoyer(&etat, sur_panel(get(chemin, None))).await;
-        assert_eq!((s, lieu(&h).as_str()), (StatusCode::SEE_OTHER, "/admin/login"), "{chemin}");
+    // l'adresse des comptes ne le connaît pas
+    for chemin in ["/secret-1234/login", "/secret-1234", "/admin", "/admin/login"] {
+        let mut r = get(chemin, None);
+        r.headers_mut().insert(header::HOST, "id.example".parse().unwrap());
+        assert_eq!(envoyer(&etat, r).await.0, StatusCode::NOT_FOUND);
     }
-    // la page de connexion : ses scripts seulement, jamais en cache
-    let (s, h, html) = envoyer(&etat, sur_panel(get("/admin/login", None))).await;
+    // sur la sienne, tout le reste répond 404, vide : rien ne dit où il est
+    for chemin in ["/", "/admin", "/admin/login", "/login", "/js/admin.js", "/css/admin.css", "/assets/icone.png", "/robots.txt", "/secret-123", "/secret-12345", "/secret-1234x/login", "/SECRET-1234/login", "/oauth/authorize", "/api/me", "/admin/api/stats"] {
+        let (s, h, corps) = envoyer(&etat, sur_panel(get(chemin, None))).await;
+        assert_eq!((s, corps.as_str()), (StatusCode::NOT_FOUND, ""), "{chemin}");
+        assert!(h.get(header::LOCATION).is_none() && h.get("cache-control").unwrap() == "no-store");
+    }
+    // la page de connexion : ses fichiers sous la même adresse, ses scripts seulement, jamais en cache
+    for chemin in ["/secret-1234", "/secret-1234/", "/secret-1234/players", "/secret-1234/mistid"] {
+        assert_eq!(lieu(&envoyer(&etat, sur_panel(get(chemin, None))).await.1), "/secret-1234/login", "{chemin}");
+    }
+    let (s, h, html) = envoyer(&etat, sur_panel(get("/secret-1234/login", None))).await;
     assert_eq!(s, StatusCode::OK);
-    assert!(html.contains("/js/admin.js"));
+    assert!(html.contains("src=\"/secret-1234/js/admin.js") && html.contains("action=\"/secret-1234/login\"") && !html.contains("\"/admin") && !html.contains("\"/assets"));
     let csp = h.get("content-security-policy").unwrap().to_str().unwrap();
     assert!(csp.contains("script-src 'self';") && csp.contains("frame-ancestors 'none'"));
     assert_eq!(h.get("cache-control").unwrap(), "no-store");
+    assert_eq!(envoyer(&etat, sur_panel(get("/secret-1234/js/admin.js?v=x", None))).await.0, StatusCode::OK);
+    assert_eq!(envoyer(&etat, sur_panel(get("/secret-1234/assets/icone.png", None))).await.0, StatusCode::OK);
+    let _ = std::fs::remove_dir_all(dossier);
+}
+
+#[tokio::test]
+async fn tableau_de_bord_mot_de_passe_puis_mist_id_admin() {
+    let (mut etat, dossier) = etat();
+    let (chef, _) = etat.stockage.connexion(Fournisseur::Discord, "50", "Chef", true).unwrap();
+    let (joueur, _) = etat.stockage.connexion(Fournisseur::Discord, "51", "Joueur", true).unwrap();
+    Arc::get_mut(&mut etat).unwrap().config.admins = vec![chef.id.clone()];
     // mot de passe : origine exacte obligatoire, puis le bon mot de passe
     let juste = format!("password={MOT_DE_PASSE}");
     for origine in [None, Some(URL), Some("https://evil.example")] {
-        let (s, _, _) = envoyer(&etat, sur_panel(post("/admin/login", &juste, None, origine))).await;
+        let (s, _, _) = envoyer(&etat, sur_panel(post("/secret-1234/login", &juste, None, origine))).await;
         assert_eq!(s, StatusCode::FORBIDDEN);
     }
-    let (_, h, _) = envoyer(&etat, sur_panel(post("/admin/login", "password=faux", None, Some(PANEL)))).await;
-    assert!(lieu(&h).starts_with("/admin/login?err=") && h.get(header::SET_COOKIE).is_none());
-    let (_, h, _) = envoyer(&etat, sur_panel(post("/admin/login", &juste, None, Some(PANEL)))).await;
-    assert_eq!(lieu(&h), "/admin");
-    let pose = h.get(header::SET_COOKIE).unwrap().to_str().unwrap();
-    assert!(pose.starts_with("__Host-mistly_staff=") && pose.contains("HttpOnly; Secure; SameSite=Strict"));
-    let cookie = pose.split(';').next().unwrap().to_string();
-    // connecté : le site ne répond pas ici, mais la page (et son formulaire de déconnexion) est là
-    let (s, _, html) = envoyer(&etat, sur_panel(get("/admin/players", Some(&cookie)))).await;
-    assert_eq!(s, StatusCode::BAD_GATEWAY);
-    let csrf = html.split("name=\"csrf\" value=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
-    // cette session n'ouvre rien sur l'adresse des comptes
-    assert_eq!(envoyer(&etat, get("/admin", Some(&cookie))).await.0, StatusCode::NOT_FOUND);
-    // un formulaire sans le jeton anti-CSRF ne fait rien
-    let (_, h, _) = envoyer(&etat, sur_panel(post("/admin/logout", "csrf=faux", Some(&cookie), Some(PANEL)))).await;
-    assert!(lieu(&h).starts_with("/admin?err="));
-    assert_eq!(envoyer(&etat, sur_panel(get("/admin/players", Some(&cookie)))).await.0, StatusCode::BAD_GATEWAY);
-    // pas de chemin qui sort de /api/staff
-    let (s, _, _) = envoyer(&etat, sur_panel(get("/admin/../client/login", Some(&cookie)))).await;
-    assert_eq!(s, StatusCode::NOT_FOUND);
-    // déconnexion : la session ne vaut plus rien
-    let (_, h, _) = envoyer(&etat, sur_panel(post("/admin/logout", &format!("csrf={csrf}"), Some(&cookie), Some(PANEL)))).await;
-    assert_eq!(lieu(&h), "/admin/login");
-    let (_, h, _) = envoyer(&etat, sur_panel(get("/admin/players", Some(&cookie)))).await;
-    assert_eq!(lieu(&h), "/admin/login");
+    let (_, h, _) = envoyer(&etat, sur_panel(post("/secret-1234/login", "password=faux", None, Some(PANEL)))).await;
+    assert!(lieu(&h).starts_with("/secret-1234/login?err=") && h.get(header::SET_COOKIE).is_none());
+
+    // mot de passe juste : l'étape n'est pas une session
+    let (etape, demande) = mot_de_passe(&etat).await;
+    let triche = etape.replace("mistly_staff_step", "mistly_staff");
+    assert_eq!(lieu(&envoyer(&etat, sur_panel(get("/secret-1234", Some(&triche)))).await.1), "/secret-1234/login");
+    let vers = accepter(&etat, &chef.id, &demande, "1").await;
+    // le retour ne vaut rien dans un autre navigateur, ni avec un autre état
+    for (chemin, c) in [(vers.clone(), None), (vers.replace("state=", "state=x"), Some(etape.as_str()))] {
+        let (_, h, _) = envoyer(&etat, sur_panel(get(&chemin, c))).await;
+        assert!(lieu(&h).contains("err=") && cookie_pose(&h, "__Host-mistly_staff=").is_none());
+    }
+    // l'étape a servi : le bon retour ne passe plus
+    let (_, h, _) = envoyer(&etat, sur_panel(get(&vers, Some(&etape)))).await;
+    assert!(lieu(&h).contains("err="));
+    // le code n'est pas échangeable par l'API publique, et personne ne crée de demande par l'adresse publique
+    let retour = crate::outils::encoder(&format!("{PANEL}/secret-1234/auth"));
+    let url = format!("/oauth/authorize?response_type=code&client_id=mistly-panel&redirect_uri={retour}&state=etat1234&code_challenge={DEFI}&code_challenge_method=S256");
+    assert_eq!(envoyer(&etat, get(&url, None)).await.0, StatusCode::BAD_REQUEST);
+    let corps = format!("grant_type=authorization_code&client_id=mistly-panel&code={}&redirect_uri={retour}&code_verifier=x", parametre(&vers, "code").unwrap());
+    assert_eq!(envoyer(&etat, post("/oauth/token", &corps, None, None)).await.0, StatusCode::UNAUTHORIZED);
+
+    // refus, ou compte sans le rôle : pas de session
+    let (etape, demande) = mot_de_passe(&etat).await;
+    let vers = accepter(&etat, &chef.id, &demande, "0").await;
+    assert!(lieu(&envoyer(&etat, sur_panel(get(&vers, Some(&etape)))).await.1).contains("cancelled"));
+    assert!(entrer(&etat, &joueur.id).await.is_none());
+
+    // le bon chemin
+    let cookie = entrer(&etat, &chef.id).await.unwrap();
+    let (s, _, html) = envoyer(&etat, sur_panel(get("/secret-1234/players", Some(&cookie)))).await;
+    assert_eq!(s, StatusCode::BAD_GATEWAY); // le site ne répond pas dans les tests
+    let csrf = csrf_de(&html);
+    // un formulaire sans le jeton anti-CSRF ne fait rien ; pas de chemin qui sort de /api/staff
+    let (_, h, _) = envoyer(&etat, sur_panel(post("/secret-1234/logout", "csrf=faux", Some(&cookie), Some(PANEL)))).await;
+    assert!(lieu(&h).starts_with("/secret-1234?err="));
+    assert_eq!(envoyer(&etat, sur_panel(get("/secret-1234/../client/login", Some(&cookie)))).await.0, StatusCode::NOT_FOUND);
+    // déconnexion
+    let (_, h, _) = envoyer(&etat, sur_panel(post("/secret-1234/logout", &format!("csrf={csrf}"), Some(&cookie), Some(PANEL)))).await;
+    assert_eq!(lieu(&h), "/secret-1234/login");
+    assert_eq!(lieu(&envoyer(&etat, sur_panel(get("/secret-1234/players", Some(&cookie)))).await.1), "/secret-1234/login");
     // 5 mots de passe faux de suite : même le bon ne passe plus
     for _ in 0..5 {
-        envoyer(&etat, sur_panel(post("/admin/login", "password=faux", None, Some(PANEL)))).await;
+        envoyer(&etat, sur_panel(post("/secret-1234/login", "password=faux", None, Some(PANEL)))).await;
     }
-    let (_, h, _) = envoyer(&etat, sur_panel(post("/admin/login", &juste, None, Some(PANEL)))).await;
+    let (_, h, _) = envoyer(&etat, sur_panel(post("/secret-1234/login", &juste, None, Some(PANEL)))).await;
     assert!(lieu(&h).contains("err=Too%20many") && h.get(header::SET_COOKIE).is_none());
+    let _ = std::fs::remove_dir_all(dossier);
+}
+
+#[tokio::test]
+async fn onglet_mist_id_et_role_admin() {
+    let (mut etat, dossier) = etat();
+    let creer = |id: &str, nom: &str| etat.stockage.connexion(Fournisseur::Discord, id, nom, true).unwrap().0.id;
+    let (chef, bras, joueur) = (creer("50", "Chef"), creer("51", "Bras"), creer("52", "Joueur"));
+    etat.stockage.ajouter_pseudo(&joueur, "Joueur_hl").unwrap();
+    Arc::get_mut(&mut etat).unwrap().config.admins = vec![chef.clone()];
+    let cookie = entrer(&etat, &chef).await.unwrap();
+    let (s, _, html) = envoyer(&etat, sur_panel(get("/secret-1234/mistid", Some(&cookie)))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(html.contains(&joueur) && html.contains(&bras) && !html.contains("\"/admin"));
+    let csrf = csrf_de(&html);
+    let (_, _, html) = envoyer(&etat, sur_panel(get("/secret-1234/mistid?q=joueur_hl", Some(&cookie)))).await;
+    assert!(html.contains(&joueur) && !html.contains(&bras));
+    let agir = async |cookie: &str, csrf: &str, action: &str, id: &str| {
+        let corps = format!("csrf={csrf}&action={action}&id={id}&reason=spam");
+        lieu(&envoyer(&etat, sur_panel(post("/secret-1234/mistid", &corps, Some(cookie), Some(PANEL)))).await.1).contains("ok=")
+    };
+    // sans le jeton anti-CSRF : rien
+    assert!(!agir(&cookie, "faux", "admin", &bras).await);
+    assert!(entrer(&etat, &bras).await.is_none());
+    // le propriétaire donne le rôle : ce compte entre
+    assert!(agir(&cookie, &csrf, "admin", &bras).await);
+    let cookie_b = entrer(&etat, &bras).await.unwrap();
+    let csrf_b = csrf_de(&envoyer(&etat, sur_panel(get("/secret-1234/mistid", Some(&cookie_b)))).await.2);
+    // un admin bannit un joueur, mais ne nomme personne et ne touche ni au propriétaire ni à lui-même
+    assert!(!agir(&cookie_b, &csrf_b, "admin", &joueur).await);
+    for id in [&chef, &bras] {
+        assert!(!agir(&cookie_b, &csrf_b, "ban", id).await && !agir(&cookie_b, &csrf_b, "unadmin", id).await);
+    }
+    assert!(agir(&cookie_b, &csrf_b, "ban", &joueur).await);
+    assert!(etat.stockage.compte(&joueur).unwrap().banni.is_some());
+    assert!(agir(&cookie_b, &csrf_b, "unban", &joueur).await);
+    // rôle retiré : sa session ouverte ne vaut plus rien, tout de suite
+    assert!(agir(&cookie, &csrf, "unadmin", &bras).await);
+    assert_eq!(lieu(&envoyer(&etat, sur_panel(get("/secret-1234/mistid", Some(&cookie_b)))).await.1), "/secret-1234/login");
+    // bannir retire aussi le rôle : débannir ne le rend pas
+    assert!(agir(&cookie, &csrf, "admin", &bras).await && agir(&cookie, &csrf, "ban", &bras).await && agir(&cookie, &csrf, "unban", &bras).await);
+    assert!(!etat.stockage.compte(&bras).unwrap().admin);
     let _ = std::fs::remove_dir_all(dossier);
 }

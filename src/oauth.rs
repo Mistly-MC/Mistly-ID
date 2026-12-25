@@ -70,11 +70,18 @@ pub enum Retour {
     Boucle,
     /// Ce chemin du site Mistly (`MISTID_SITE`, toujours en https), exactement.
     Site(&'static str),
+    /// Le tableau de bord de l'équipe, servi par Mistly ID : il crée ses demandes et prend ses codes
+    /// lui-même (`panel/mod.rs`). Personne ne peut en demander par l'adresse publique.
+    Interne,
 }
 
-pub const APPLICATIONS: [Application; 2] = [
+/// Le tableau de bord de l'équipe (voir [`Retour::Interne`]).
+pub const PANEL: &str = "mistly-panel";
+
+pub const APPLICATIONS: [Application; 3] = [
     Application { id: "mistly-launcher", nom: "Mistly Launcher", retour: Retour::Boucle, rafraichir: true },
     Application { id: "mistly-web", nom: "mistly.cc", retour: Retour::Site("/bugs/auth/callback"), rafraichir: false },
+    Application { id: PANEL, nom: "Mistly Admin", retour: Retour::Interne, rafraichir: false },
 ];
 
 fn application(id: &str) -> Option<&'static Application> {
@@ -86,6 +93,7 @@ fn retour_permis(app: &Application, site: &str, uri: &str) -> bool {
     match app.retour {
         Retour::Boucle => retour_valide(uri),
         Retour::Site(chemin) => site.starts_with("https://") && uri.strip_prefix(site) == Some(chemin),
+        Retour::Interne => false,
     }
 }
 
@@ -209,6 +217,9 @@ pub async fn continuer(State(etat): State<Arc<Etat>>, Query(s): Query<Suite>, en
                         t(fr, "Le pseudo hors ligne avec lequel tu joues, ou ton compte premium (vérifié par Mojang).", "The offline username you play with, or your premium account (verified by Mojang).")))
                     (droit(pages::icone::amis(), t(fr, "Te connecter au réseau Mistly", "Sign you in to the Mistly network"),
                         t(fr, "Amis, messages et statut en ligne.", "Friends, messages and online status.")))
+                } @else if d.client == PANEL {
+                    (droit(pages::icone::couronne(), t(fr, "Vérifier ton rôle", "Check your role"),
+                        t(fr, "Seuls les Mist ID admins ouvrent le tableau de bord de l'équipe.", "Only admin Mist IDs can open the team dashboard.")))
                 } @else {
                     (droit(pages::icone::alerte(), t(fr, "Signaler des bugs en ton nom", "Report bugs under your name"),
                         t(fr, "Ton nom s'affiche sur les bugs que tu signales. Rien d'autre n'est gardé.", "Your name shows on the bugs you report. Nothing else is kept.")))
@@ -306,7 +317,7 @@ pub async fn jeton(State(etat): State<Arc<Etat>>, entetes: HeaderMap, Form(f): F
     if !etat.debit.compter(Sorte::Jeton, &adresse(&entetes)) {
         return erreur_oauth(StatusCode::TOO_MANY_REQUESTS, "slow_down");
     }
-    let Some(client) = f.client_id.as_deref().and_then(application) else {
+    let Some(client) = f.client_id.as_deref().and_then(application).filter(|a| !matches!(a.retour, Retour::Interne)) else {
         return erreur_oauth(StatusCode::UNAUTHORIZED, "invalid_client");
     };
     match f.grant_type.as_str() {

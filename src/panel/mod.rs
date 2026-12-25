@@ -24,8 +24,17 @@
 //! `a0.mistly.cc` n'atteint jamais les routes des comptes, et l'inverse. Leurs cookies `__Host-`
 //! sont propres à chaque adresse. Les scripts du tableau de bord n'existent que sur la sienne.
 //!
+//! Pour entrer : le mot de passe de l'équipe (`ADMIN_PASSWORD`), puis un Mist ID qui a le rôle admin
+//! (même parcours que « Se connecter avec Mist ID » : code à usage unique, PKCE, lié au navigateur
+//! qui a donné le mot de passe). Le rôle est revérifié à chaque requête.
+//!
+//! Tout commence à `/<MISTID_PANEL_PATH>` ; le reste de l'adresse répond 404, sans rien dire. Dans
+//! le code et les vues, ce chemin s'écrit toujours `/admin` : il est remplacé à la sortie
+//! ([`habiller`] et [`aiguillage`]).
+//!
 //! Sans `ADMIN_PASSWORD` (12 caractères ou plus), tout répond 404.
 
+mod comptes;
 mod icons;
 mod modeles;
 mod session;
@@ -42,11 +51,17 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use crate::Etat;
-use crate::outils::{adresse, aleatoire, ajouter_cookie, cookie, encoder, formulaire, hex, maintenant, meme_origine, pseudo_valide, redirection};
+use crate::admin::est_admin;
+use crate::fournisseurs::defi;
+use crate::outils::{adresse, aleatoire, ajouter_cookie, cookie, egal, encoder, formulaire, hex, maintenant, meme_origine, pseudo_valide, redirection};
+
+use crate::stockage::Demande;
 
 pub use session::Panel;
 
 const COOKIE: &str = "mistly_staff";
+/// Entre le mot de passe et Mist ID.
+const COOKIE_ETAPE: &str = "mistly_staff_step";
 /// Audience des jetons envoyés au site (celle des joueurs est `mistly`).
 const AUDIENCE: &str = "mistly-staff";
 /// Durée de vie d'un jeton (secondes).
@@ -77,12 +92,19 @@ pub async fn aiguillage(State(etat): State<Arc<Etat>>, req: Request, suite: Next
     if ici.is_none() || hote(&req).as_deref() != ici {
         return suite.run(req).await;
     }
-    let fixe = req.uri().query().is_some_and(|q| q.starts_with("v=")) || req.uri().path().starts_with("/assets/");
+    let fixe = req.uri().query().is_some_and(|q| q.starts_with("v=")) || req.uri().path().contains("/assets/");
     let mut res = match tokio::time::timeout(Duration::from_secs(60), servir(etat.clone(), req)).await {
         Ok(r) => r,
         Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
     };
-    entetes(&etat, res.headers_mut(), fixe);
+    let fixe = fixe && res.status().is_success();
+    let h = res.headers_mut();
+    if let Some(suite) = h.get(header::LOCATION).and_then(|l| l.to_str().ok()).and_then(|l| l.strip_prefix("/admin"))
+        && let Ok(l) = HeaderValue::from_str(&format!("/{}{suite}", etat.config.chemin_panel))
+    {
+        h.insert(header::LOCATION, l);
+    }
+    entetes(&etat, h, fixe);
     res
 }
 
@@ -91,8 +113,8 @@ pub async fn aiguillage(State(etat): State<Arc<Etat>>, req: Request, suite: Next
 fn entetes(etat: &Etat, h: &mut HeaderMap, fixe: bool) {
     let csp = format!(
         "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: {}; font-src 'self'; connect-src 'self'; \
-         form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-        etat.config.site
+         form-action 'self' {}; frame-ancestors 'none'; base-uri 'none'",
+        etat.config.site, etat.config.url
     );
     if let Ok(v) = HeaderValue::from_str(&csp) {
         h.insert(header::CONTENT_SECURITY_POLICY, v);
@@ -122,7 +144,11 @@ async fn servir(etat: Arc<Etat>, req: Request) -> Response {
     if !p.actif() {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let chemin = req.uri().path().to_string();
+    let complet = req.uri().path().to_string();
+    let Some(reste) = complet.strip_prefix('/').and_then(|c| c.strip_prefix(etat.config.chemin_panel.as_str())).filter(|r| r.is_empty() || r.starts_with('/')) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let reste = if reste == "/" { "" } else { reste };
     let get = req.method() == Method::GET;
     if !get && req.method() != Method::POST {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
@@ -133,63 +159,69 @@ async fn servir(etat: Arc<Etat>, req: Request) -> Response {
         return (StatusCode::FORBIDDEN, "Origin refused").into_response();
     }
     if get {
-        match chemin.as_str() {
+        match reste {
             "/css/base.css" => return texte("text/css; charset=utf-8", BASE_CSS),
             "/css/admin.css" => return texte("text/css; charset=utf-8", ADMIN_CSS),
             "/js/admin.js" => return texte("text/javascript; charset=utf-8", ADMIN_JS),
-            "/robots.txt" => return texte("text/plain; charset=utf-8", "User-agent: *\nDisallow: /\n"),
-            "/" => return redirection("/admin"),
             _ => {}
         }
-        if let Some(f) = chemin.strip_prefix("/assets/") {
+        if let Some(f) = reste.strip_prefix("/assets/") {
             return crate::pages::ressource(Path(f.to_string())).await;
         }
     }
     let jeton = cookie(&entetes, &etat.config.nom_cookie(COOKIE));
-    let csrf = jeton.as_deref().and_then(|j| p.session(j, get && entetes.contains_key(AUTO)));
-    if chemin == "/admin/login" {
-        return match (get, csrf) {
+    let session = jeton.as_deref().and_then(|j| p.session(j, get && entetes.contains_key(AUTO))).and_then(|(id, csrf)| {
+        // rôle retiré, compte banni ou supprimé : la session ne vaut plus rien
+        etat.stockage.compte(&id).filter(|c| est_admin(&etat, c)).map(|c| (c, csrf))
+    });
+    if reste == "/login" {
+        return match (get, session) {
             (true, Some(_)) => redirection("/admin"),
-            (true, None) => vue::connexion(parametre(req.uri(), "err").as_deref()).into_response(),
+            (true, None) => habiller(&etat, vue::connexion(parametre(req.uri(), "err").as_deref()), None),
             _ => connexion(&etat, &entetes, req).await,
         };
     }
-    let (Some(jeton), Some(csrf)) = (jeton, csrf) else { return redirection("/admin/login") };
-    if get && let Some(pseudo) = chemin.strip_prefix("/skin/") {
+    if get && reste == "/auth" {
+        return retour_mist_id(&etat, &entetes, req.uri());
+    }
+    let (Some(jeton), Some((moi, csrf))) = (jeton, session) else { return redirection("/admin/login") };
+    if get && let Some(pseudo) = reste.strip_prefix("/skin/") {
         return skin(&etat, pseudo).await;
     }
-    let Some(reste) = chemin.strip_prefix("/admin").filter(|r| r.is_empty() || r.starts_with('/')) else {
-        // `/players` → `/admin/players`
-        return if get { redirection(&format!("/admin{chemin}")) } else { StatusCode::NOT_FOUND.into_response() };
-    };
     if !chemin_simple(reste) {
         return StatusCode::NOT_FOUND.into_response();
     }
     let ip = adresse(&entetes);
-    let mut res = if get {
+    let mut res = if get && reste == "/mistid" {
+        habiller(&etat, comptes::page(&etat, &moi, req.uri()), Some(&csrf))
+    } else if get {
         let requete = requete_du_site(req.uri());
         match demander(&etat, Method::GET, &format!("{reste}{requete}"), String::new(), &ip).await {
             Ok(r) => rendre(&etat, r, req.uri(), &csrf).await,
-            Err(e) => panne(&csrf, e),
+            Err(e) => panne(&etat, &csrf, e),
         }
     } else {
         // les champs de nos formulaires, sans le jeton anti-CSRF (il ne quitte pas Mistly ID)
         let Ok(corps) = axum::body::to_bytes(req.into_body(), MAX_CORPS).await else { return StatusCode::PAYLOAD_TOO_LARGE.into_response() };
         let champs = lire_formulaire(&corps);
-        if !champs.iter().any(|(k, v)| k == "csrf" && crate::outils::egal(v, &csrf)) {
+        if !champs.iter().any(|(k, v)| k == "csrf" && egal(v, &csrf)) {
             return retour("/admin", false, "This page had expired: try again.");
         }
-        if chemin == "/admin/logout" {
+        if reste == "/logout" {
             p.fermer(&jeton);
-            noter(&etat, &ip, "Signed out");
+            noter(&etat, &ip, &format!("Signed out (@{})", moi.utilisateur));
             let mut res = redirection("/admin/login");
             ajouter_cookie(&mut res, &poser(&etat, "", 0));
             return res;
         }
         let paires: Vec<(&str, &str)> = champs.iter().filter(|(k, _)| k != "csrf").map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        match demander(&etat, Method::POST, reste, formulaire(&paires), &ip).await {
-            Ok(r) => rendre(&etat, r, &Uri::from_static("/admin"), &csrf).await,
-            Err(e) => panne(&csrf, e),
+        if reste == "/mistid" {
+            comptes::agir(&etat, &moi, &ip, &paires)
+        } else {
+            match demander(&etat, Method::POST, reste, formulaire(&paires), &ip).await {
+                Ok(r) => rendre(&etat, r, &Uri::from_static("/admin"), &csrf).await,
+                Err(e) => panne(&etat, &csrf, e),
+            }
         }
     };
     // chaque page ou action prolonge la session ; le rafraîchissement automatique, non
@@ -202,8 +234,12 @@ async fn servir(etat: Arc<Etat>, req: Request) -> Response {
 /// Le cookie de session : `__Host-` (cette adresse seulement), illisible des scripts, jamais
 /// envoyé depuis un autre site.
 fn poser(etat: &Etat, valeur: &str, max_age: u64) -> String {
+    poser_nom(etat, COOKIE, valeur, max_age)
+}
+
+fn poser_nom(etat: &Etat, nom: &str, valeur: &str, max_age: u64) -> String {
     let secure = if etat.config.dev { "" } else { "; Secure" };
-    format!("{}={valeur}; Path=/; Max-Age={max_age}; HttpOnly{secure}; SameSite=Strict", etat.config.nom_cookie(COOKIE))
+    format!("{}={valeur}; Path=/; Max-Age={max_age}; HttpOnly{secure}; SameSite=Strict", etat.config.nom_cookie(nom))
 }
 
 // ───────────── Connexion ─────────────
@@ -228,9 +264,55 @@ async fn connexion(etat: &Arc<Etat>, entetes: &HeaderMap, req: Request) -> Respo
         return retour("/admin/login", false, "Wrong password.");
     }
     p.reussi(&ip);
-    noter(etat, &ip, "Signed in to the dashboard");
+    // deuxième étape : prouver son Mist ID, dans ce navigateur
+    let (etat_app, verifieur) = (aleatoire(24), aleatoire(32));
+    let demande = Demande {
+        client: crate::oauth::PANEL.into(),
+        redirection: adresse_retour(etat),
+        etat: etat_app.clone(),
+        defi: defi(&verifieur),
+        expire: maintenant() + session::DUREE_ETAPE,
+    };
+    let Some(id) = etat.stockage.nouvelle_demande(demande) else { return retour("/admin/login", false, "Too busy: try again in a moment.") };
+    let mut res = redirection(&format!("{}/oauth/continue?demande={id}", etat.config.url));
+    ajouter_cookie(&mut res, &poser_nom(etat, COOKIE_ETAPE, &p.commencer_etape(etat_app, verifieur), session::DUREE_ETAPE));
+    res
+}
+
+/// Où Mist ID renvoie après l'accord du compte.
+fn adresse_retour(etat: &Etat) -> String {
+    format!("{}/{}/auth", etat.config.panel, etat.config.chemin_panel)
+}
+
+/// `GET /auth` : retour de Mist ID. La session ne s'ouvre que pour le navigateur qui a donné le mot
+/// de passe, avec un code à usage unique, et un compte qui a le rôle admin.
+fn retour_mist_id(etat: &Arc<Etat>, entetes: &HeaderMap, uri: &Uri) -> Response {
+    let refus = |message: &str| {
+        let mut res = retour("/admin/login", false, message);
+        ajouter_cookie(&mut res, &poser_nom(etat, COOKIE_ETAPE, "", 0));
+        res
+    };
+    let etape = cookie(entetes, &etat.config.nom_cookie(COOKIE_ETAPE)).and_then(|j| etat.panel.prendre_etape(&j));
+    let Some(etape) = etape.filter(|e| parametre(uri, "state").is_some_and(|s| egal(&s, &e.etat))) else {
+        return refus("This sign-in expired: start again.");
+    };
+    if parametre(uri, "error").is_some() {
+        return refus("Sign-in cancelled.");
+    }
+    let code = parametre(uri, "code").and_then(|c| etat.stockage.prendre_code(&c));
+    let compte = code
+        .filter(|c| c.client == crate::oauth::PANEL && c.redirection == adresse_retour(etat) && egal(&c.defi, &defi(&etape.verifieur)))
+        .and_then(|c| etat.stockage.compte(&c.compte));
+    let Some(c) = compte else { return refus("This sign-in expired: start again.") };
+    let ip = adresse(entetes);
+    if !est_admin(etat, &c) {
+        noter(etat, &ip, &format!("Sign-in refused: right password, but @{} is not an admin", c.utilisateur));
+        return refus("This Mist ID is not an admin.");
+    }
+    noter(etat, &ip, &format!("Signed in to the dashboard (@{})", c.utilisateur));
     let mut res = redirection("/admin");
-    ajouter_cookie(&mut res, &poser(etat, &p.ouvrir(), session::INACTIVITE));
+    ajouter_cookie(&mut res, &poser_nom(etat, COOKIE_ETAPE, "", 0));
+    ajouter_cookie(&mut res, &poser(etat, &etat.panel.ouvrir(&c.id), session::INACTIVITE));
     res
 }
 
@@ -297,7 +379,7 @@ async fn rendre(etat: &Etat, mut r: reqwest::Response, uri: &Uri, csrf: &str) ->
         match r.chunk().await {
             Ok(Some(c)) if octets.len() + c.len() <= MAX_REPONSE => octets.extend_from_slice(&c),
             Ok(None) => break,
-            _ => return panne(csrf, Panne::Injoignable),
+            _ => return panne(etat, csrf, Panne::Injoignable),
         }
     }
     if let Some(f) = fichier {
@@ -309,7 +391,7 @@ async fn rendre(etat: &Etat, mut r: reqwest::Response, uri: &Uri, csrf: &str) ->
         }
         return res;
     }
-    let Ok(v) = serde_json::from_slice::<Value>(&octets) else { return panne(csrf, Panne::Illisible) };
+    let Ok(v) = serde_json::from_slice::<Value>(&octets) else { return panne(etat, csrf, Panne::Illisible) };
     if let Some(vers) = v["to"].as_str() {
         // seulement une page du tableau de bord
         let vers = if vers.starts_with("/admin") && !vers.contains(['\\', '\r', '\n']) { vers } else { "/admin" };
@@ -322,32 +404,38 @@ async fn rendre(etat: &Etat, mut r: reqwest::Response, uri: &Uri, csrf: &str) ->
     let (ok, err) = (parametre(uri, "ok"), parametre(uri, "err"));
     let flash = vue::Flash { ok: ok.as_deref(), err: err.as_deref() };
     match vue::page(nom, v["data"].clone(), &flash, &etat.stockage) {
-        Some(m) => avec_csrf(m, csrf),
-        None => panne(csrf, Panne::Illisible),
+        Some(m) => habiller(etat, m, Some(csrf)),
+        None => panne(etat, csrf, Panne::Illisible),
     }
 }
 
-fn panne(csrf: &str, p: Panne) -> Response {
+fn panne(etat: &Etat, csrf: &str, p: Panne) -> Response {
     let (statut, message) = match p {
         Panne::Injoignable => (StatusCode::BAD_GATEWAY, "mistly.cc isn't answering. Try again in a moment."),
         Panne::Refus => (StatusCode::NOT_FOUND, "mistly.cc doesn't know this page, or refused the request. If every page says this, check MISTID_PUBLIC_KEY on the website."),
         Panne::Illisible => (StatusCode::BAD_GATEWAY, "Unexpected answer from mistly.cc: the website and this dashboard may be on different versions."),
     };
-    let mut res = avec_csrf(vue::panne(message), csrf);
+    let mut res = habiller(etat, vue::panne(message), Some(csrf));
     *res.status_mut() = statut;
     res
 }
 
-/// Le jeton anti-CSRF, ajouté à chaque formulaire POST d'une page. Le texte des joueurs est échappé
-/// par maud : `<form` ne peut venir que de nos vues.
-fn avec_csrf(page: Markup, csrf: &str) -> Response {
-    let html = page.into_string();
+/// Une page prête à partir : le jeton anti-CSRF dans chaque formulaire POST, et le vrai chemin du
+/// tableau de bord devant chaque adresse. Le texte des joueurs est échappé par maud : `<form` et
+/// `="` ne peuvent venir que de nos vues.
+fn habiller(etat: &Etat, page: Markup, csrf: Option<&str>) -> Response {
+    let chemin = &etat.config.chemin_panel;
+    let mut html = page.into_string();
+    for (avant, apres) in [("=\"/admin", ""), ("=\"/css/", "/css/"), ("=\"/js/", "/js/"), ("=\"/assets/", "/assets/")] {
+        html = html.replace(avant, &format!("=\"/{chemin}{apres}"));
+    }
+    let csrf = csrf.unwrap_or_default();
     let mut sortie = String::with_capacity(html.len() + 2048);
     let mut reste = html.as_str();
     while let Some(i) = reste.find("<form") {
         let Some(fin) = reste[i..].find('>').map(|f| i + f + 1) else { break };
         sortie.push_str(&reste[..fin]);
-        if reste[i..fin].contains("method=\"post\"") {
+        if !csrf.is_empty() && reste[i..fin].contains("method=\"post\"") {
             sortie.push_str(&format!("<input type=\"hidden\" name=\"csrf\" value=\"{csrf}\">"));
         }
         reste = &reste[fin..];
@@ -441,11 +529,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn csrf_dans_les_formulaires_post() {
-        let res = avec_csrf(html! { form method="get" { } form.x method="post" action="/a" { p { "<form method=\"post\">" } } }, "JETON");
+    async fn habiller_les_pages() {
+        let (etat, dossier) = crate::tests::etat();
+        let page = html! { a href="/admin/players" { "=\"/admin" } form method="get" { } form.x method="post" action="/admin/a" { p { "<form method=\"post\">" } } };
+        let res = habiller(&etat, page, Some("JETON"));
         let corps = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
         let html = String::from_utf8_lossy(&corps);
+        // un seul jeton : les formulaires POST de nos vues, pas le texte échappé
         assert_eq!(html.matches("JETON").count(), 1);
-        assert!(html.contains("action=\"/a\"><input type=\"hidden\" name=\"csrf\""));
+        assert!(html.contains("action=\"/secret-1234/a\"><input type=\"hidden\" name=\"csrf\""));
+        // le vrai chemin dans les adresses, le texte intact
+        assert!(html.contains("href=\"/secret-1234/players\"") && html.contains("=&quot;/admin"));
+        let _ = std::fs::remove_dir_all(dossier);
     }
 }

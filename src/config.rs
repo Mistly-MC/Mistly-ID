@@ -33,11 +33,15 @@ pub struct Config {
     pub discord: Option<Fournisseur>,
     /// Jeton de l'API d'administration (32 caractères ou plus), sinon pas d'administration.
     pub admin: Option<String>,
-    /// Les Mist ID de l'équipe (`MISTID_ADMINS`, séparés par des virgules) : la page `/admin`.
+    /// Les propriétaires (`MISTID_ADMINS`, identifiants Mist ID séparés par des virgules) : toujours
+    /// admins du tableau de bord, et les seuls à donner ou retirer ce rôle.
     pub admins: Vec<String>,
     /// Adresse du tableau de bord de l'équipe, sans `/` final (`https://a0.mistly.cc`) : la seule où
     /// il répond (voir `panel/mod.rs`).
     pub panel: String,
+    /// Le chemin où il commence, sans `/` (`MISTID_PANEL_PATH`, `admin` par défaut). Jamais écrit
+    /// dans le code, les logs ni une page publique : ce dépôt est public.
+    pub chemin_panel: String,
     /// En local seulement : cookies sans `Secure` (http://localhost).
     pub dev: bool,
 }
@@ -66,6 +70,11 @@ impl Config {
         if (!dev && !panel.starts_with("https://")) || panel == url.to_ascii_lowercase() {
             return Err("MISTID_PANEL_URL doit commencer par https:// et n'être pas MISTID_URL".into());
         }
+        let chemin_panel = match var("MISTID_PANEL_PATH").map(|c| c.trim_matches('/').to_string()) {
+            None => "admin".to_string(),
+            Some(c) if (6..=64).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') => c,
+            Some(_) => return Err("MISTID_PANEL_PATH : 6 à 64 lettres, chiffres, - ou _".into()),
+        };
         let admin = var("MISTID_ADMIN_TOKEN");
         if admin.as_ref().is_some_and(|a| a.len() < 32) {
             return Err("MISTID_ADMIN_TOKEN doit faire au moins 32 caractères".into());
@@ -82,6 +91,7 @@ impl Config {
                 .map(|v| v.split(',').map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect())
                 .unwrap_or_default(),
             panel,
+            chemin_panel,
             dev,
         })
     }

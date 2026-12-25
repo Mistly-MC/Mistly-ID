@@ -11,8 +11,8 @@
 //  Contact : hi@mistly.cc
 //  Misty License 1.0 : free to use, modify and share, not to sell (LICENSE.txt)
 //
-//! La connexion au tableau de bord : le mot de passe de l'équipe (`ADMIN_PASSWORD`), les sessions
-//! et les blocages, en mémoire seulement (un redémarrage déconnecte tout le monde).
+//! La connexion au tableau de bord : le mot de passe de l'équipe (`ADMIN_PASSWORD`), l'étape vers
+//! Mist ID (mot de passe juste, compte pas encore prouvé), les sessions et les blocages, en mémoire seulement (un redémarrage déconnecte tout le monde).
 //!
 //! Le mot de passe et les jetons de session ne sont gardés que par leur empreinte SHA-256. Une
 //! session se ferme après 5 minutes sans activité, et au bout de 12 heures quoi qu'il arrive. Trop
@@ -37,7 +37,25 @@ const BLOCAGE_MAX: Duration = Duration::from_secs(24 * 3600);
 /// Les blocages passés sont oubliés après ce temps sans mot de passe faux.
 const OUBLI: Duration = Duration::from_secs(24 * 3600);
 
+/// Mot de passe juste : il reste à prouver son Mist ID, dans ce temps (secondes).
+pub const DUREE_ETAPE: u64 = 10 * 60;
+
+/// Ce que Mist ID doit rendre à ce navigateur, et à lui seul.
+pub struct Etape {
+    pub etat: String,
+    pub verifieur: String,
+    ouverte: Instant,
+}
+
+impl Etape {
+    fn valide(&self) -> bool {
+        self.ouverte.elapsed() < Duration::from_secs(DUREE_ETAPE)
+    }
+}
+
 struct Session {
+    /// Le Mist ID connecté : son rôle est revérifié à chaque requête
+    compte: String,
     csrf: String,
     ouverte: Instant,
     vue: Instant,
@@ -64,6 +82,8 @@ pub struct Panel {
     mot_de_passe: Option<String>,
     /// Empreinte du jeton → session
     sessions: Mutex<HashMap<String, Session>>,
+    /// Empreinte du jeton → étape en cours
+    etapes: Mutex<HashMap<String, Etape>>,
     /// Adresse → ses essais ratés et ses blocages
     essais: Mutex<HashMap<String, Essais>>,
 }
@@ -86,18 +106,35 @@ impl Panel {
         self.mot_de_passe.as_deref().is_some_and(|m| egal(m, &empreinte(essai)))
     }
 
-    /// Ouvre une session et rend son jeton (pour le cookie).
-    pub fn ouvrir(&self) -> String {
+    /// Le mot de passe est juste : rend le jeton de l'étape (pour le cookie).
+    pub fn commencer_etape(&self, etat: String, verifieur: String) -> String {
         let jeton = aleatoire(32);
-        let mut s = self.sessions.lock().unwrap();
-        s.retain(|_, x| x.valide());
-        s.insert(empreinte(&jeton), Session { csrf: aleatoire(24), ouverte: Instant::now(), vue: Instant::now() });
+        let mut e = self.etapes.lock().unwrap();
+        e.retain(|_, x| x.valide());
+        e.insert(empreinte(&jeton), Etape { etat, verifieur, ouverte: Instant::now() });
         jeton
     }
 
-    /// Le jeton anti-CSRF de cette session, si elle est ouverte. `auto` : une requête du
+    /// L'étape de ce jeton, retirée : elle ne sert qu'une fois.
+    pub fn prendre_etape(&self, jeton: &str) -> Option<Etape> {
+        if !forme_jeton(jeton) {
+            return None;
+        }
+        self.etapes.lock().unwrap().remove(&empreinte(jeton)).filter(Etape::valide)
+    }
+
+    /// Ouvre la session de ce Mist ID et rend son jeton (pour le cookie).
+    pub fn ouvrir(&self, compte: &str) -> String {
+        let jeton = aleatoire(32);
+        let mut s = self.sessions.lock().unwrap();
+        s.retain(|_, x| x.valide());
+        s.insert(empreinte(&jeton), Session { compte: compte.to_string(), csrf: aleatoire(24), ouverte: Instant::now(), vue: Instant::now() });
+        jeton
+    }
+
+    /// (Mist ID, jeton anti-CSRF) de cette session, si elle est ouverte. `auto` : une requête du
     /// rafraîchissement automatique, qui ne la prolonge pas.
-    pub fn session(&self, jeton: &str, auto: bool) -> Option<String> {
+    pub fn session(&self, jeton: &str, auto: bool) -> Option<(String, String)> {
         if !forme_jeton(jeton) {
             return None;
         }
@@ -106,7 +143,7 @@ impl Panel {
         if !auto {
             x.vue = Instant::now();
         }
-        Some(x.csrf.clone())
+        Some((x.compte.clone(), x.csrf.clone()))
     }
 
     pub fn fermer(&self, jeton: &str) {
@@ -148,10 +185,16 @@ mod tests {
     #[test]
     fn sessions() {
         let p = Panel::new(Some("un-mot-de-passe-long"));
-        let j = p.ouvrir();
-        let csrf = p.session(&j, false).unwrap();
-        assert_eq!(p.session(&j, true).as_deref(), Some(csrf.as_str()));
-        assert!(p.session(&p.ouvrir(), false).unwrap() != csrf);
+        let j = p.ouvrir("alex");
+        let (compte, csrf) = p.session(&j, false).unwrap();
+        assert_eq!(compte, "alex");
+        assert_eq!(p.session(&j, true).unwrap().1, csrf);
+        assert!(p.session(&p.ouvrir("alex"), false).unwrap().1 != csrf);
+        // une étape n'est pas une session, et ne sert qu'une fois
+        let e = p.commencer_etape("etat".into(), "verifieur".into());
+        assert!(p.session(&e, false).is_none() && p.prendre_etape(&j).is_none());
+        assert_eq!(p.prendre_etape(&e).unwrap().etat, "etat");
+        assert!(p.prendre_etape(&e).is_none());
         assert!(p.session(&"a".repeat(43), false).is_none());
         // le jeton lui-même n'est gardé nulle part
         assert!(!p.sessions.lock().unwrap().contains_key(&j));

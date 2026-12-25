@@ -58,10 +58,10 @@ pub struct Etat {
 /// La CSP de toutes les pages : aucun script, aucun style en ligne, aucune image ou police
 /// d'ailleurs ; les formulaires (et leurs redirections) ne vont que chez nous, chez Google et
 /// Discord (connexion), vers le launcher (127.0.0.1) et vers mistly.cc (`site`, retour exact du
-/// bug tracker après l'autorisation).
-fn csp(site: &str) -> String {
+/// bug tracker après l'autorisation) et le tableau de bord de l'équipe (`panel`, idem).
+fn csp(site: &str, panel: &str) -> String {
     format!(
-        "default-src 'none'; style-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self' https://accounts.google.com https://discord.com http://127.0.0.1:* {site}; \
+        "default-src 'none'; style-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self' https://accounts.google.com https://discord.com http://127.0.0.1:* {site} {panel}; \
          frame-ancestors 'none'; base-uri 'none'"
     )
 }
@@ -123,7 +123,7 @@ pub fn http(dev: bool) -> reqwest::Client {
 
 pub fn routes(etat: Arc<Etat>) -> Router {
     // `site` vient de la configuration (https, sans `/` final) : jamais d'un texte reçu
-    let _ = CSP.set(HeaderValue::from_str(&csp(&etat.config.site)).expect("CSP valide"));
+    let _ = CSP.set(HeaderValue::from_str(&csp(&etat.config.site, &etat.config.panel)).expect("CSP valide"));
     Router::new()
         .route("/", get(pages::accueil))
         .route("/style.css", get(pages::style))
@@ -165,9 +165,6 @@ pub fn routes(etat: Arc<Etat>) -> Router {
         .route("/welcome/skip", post(intro::passer))
         .route("/.well-known/jwks.json", get(oauth::jwks))
         .route("/.well-known/oauth-authorization-server", get(oauth::metadonnees))
-        .route("/admin", get(admin::page))
-        .route("/admin/ban", post(admin::bannir_page))
-        .route("/admin/unban", post(admin::debannir_page))
         .route("/admin/api/account", get(admin::compte))
         .route("/admin/api/ban", post(admin::bannir))
         .route("/admin/api/unban", post(admin::debannir))
@@ -239,6 +236,10 @@ async fn main() {
     let port = config.port;
     let etat = Arc::new(Etat { stockage: stockage::Stockage::ouvrir(config.dossier.clone()), http: http(config.dev), config, cle, debit: debit::Debit::default(), profil: profil::Cache::default(), appels: Default::default(), panel });
     println!("Mistly ID : clé publique {} (kid {}), {} comptes", etat.cle.publique(), etat.cle.kid, etat.stockage.nombre());
+
+    if etat.panel.actif() && !etat.stockage.tous().iter().any(|c| admin::est_admin(&etat, c)) {
+        eprintln!("Tableau de bord : aucun Mist ID admin, personne ne pourra entrer (MISTID_ADMINS)");
+    }
 
     let menage = etat.clone();
     tokio::spawn(async move {
