@@ -25,6 +25,7 @@ mod intro;
 mod oauth;
 mod outils;
 mod pages;
+mod panel;
 mod profil;
 mod scene;
 mod stockage;
@@ -50,6 +51,8 @@ pub struct Etat {
     pub profil: profil::Cache,
     /// « Synchroniser » : les demandes au launcher (en mémoire)
     pub appels: appels::Appels,
+    /// Tableau de bord de l'équipe (a0.mistly.cc) : mot de passe et sessions
+    pub panel: panel::Panel,
 }
 
 /// La CSP de toutes les pages : aucun script, aucun style en ligne, aucune image ou police
@@ -101,7 +104,8 @@ async fn securite(req: Request, next: Next) -> Response {
     res
 }
 
-pub fn http() -> reqwest::Client {
+/// `dev` : en local seulement, le site peut répondre en `http://`.
+pub fn http(dev: bool) -> reqwest::Client {
     static TLS: std::sync::Once = std::sync::Once::new();
     TLS.call_once(|| {
         #[allow(deprecated)]
@@ -111,7 +115,7 @@ pub fn http() -> reqwest::Client {
         .user_agent("Mistly-ID/1.0 (+https://id.mistly.cc)")
         // pas de redirection suivie : Google, Discord et Mojang répondent directement
         .redirect(reqwest::redirect::Policy::none())
-        .https_only(true)
+        .https_only(!dev)
         .connect_timeout(Duration::from_secs(5))
         .build()
         .expect("client HTTP")
@@ -173,6 +177,8 @@ pub fn routes(etat: Arc<Etat>) -> Router {
         .layer(DefaultBodyLimit::max(16 * 1024))
         .layer(axum::middleware::from_fn(securite))
         .layer(tower_http::timeout::TimeoutLayer::with_status_code(axum::http::StatusCode::REQUEST_TIMEOUT, Duration::from_secs(30)))
+        // en dernier, donc avant tout le reste : l'adresse du tableau de bord a ses propres pages
+        .layer(axum::middleware::from_fn_with_state(etat.clone(), panel::aiguillage))
         .with_state(etat)
 }
 
@@ -222,14 +228,16 @@ async fn main() {
     };
     // la clé est lue : elle ne reste pas dans l'environnement du processus
     // SAFETY : un seul fil d'exécution pour l'instant (avant le serveur et les tâches)
+    let panel = panel::Panel::new(std::env::var("ADMIN_PASSWORD").ok().as_deref().map(str::trim).filter(|m| !m.is_empty()));
     unsafe {
         std::env::remove_var("MISTID_SIGNING_KEY");
+        std::env::remove_var("ADMIN_PASSWORD");
     }
     if config.google.is_none() && config.discord.is_none() {
         eprintln!("Mistly ID : ni Google ni Discord configuré, personne ne pourra se connecter");
     }
     let port = config.port;
-    let etat = Arc::new(Etat { stockage: stockage::Stockage::ouvrir(config.dossier.clone()), config, cle, http: http(), debit: debit::Debit::default(), profil: profil::Cache::default(), appels: Default::default() });
+    let etat = Arc::new(Etat { stockage: stockage::Stockage::ouvrir(config.dossier.clone()), http: http(config.dev), config, cle, debit: debit::Debit::default(), profil: profil::Cache::default(), appels: Default::default(), panel });
     println!("Mistly ID : clé publique {} (kid {}), {} comptes", etat.cle.publique(), etat.cle.kid, etat.stockage.nombre());
 
     let menage = etat.clone();

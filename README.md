@@ -50,8 +50,14 @@ A service **separate** from mistly.cc: its own container, its own secrets, its o
 | `MISTID_SITE` | `https://mistly.cc` by default. Skins (`/skin`, `/player`) and cosmetics (`/api/mistid/cosmetics`, with a Mist ID access token) of the Minecraft accounts shown on the profile, feedback given in the introduction (`/api/mistid/feedback`) and outfit changed from the profile (`/api/mistid/outfit`). The bug tracker of that site signs in through Mist ID (client `mistly-web`, back to `<MISTID_SITE>/bugs/auth/callback`). |
 | `MISTID_ADMIN_TOKEN` | Optional, 32 characters or more: opens the administration API (`src/admin.rs`). |
 | `MISTID_ADMINS` | Optional: the Mist IDs of the team, separated by commas. Only they see `/admin`, the list of all accounts (search, ban, unban); for everyone else the page does not exist (404). |
+| `ADMIN_PASSWORD` | Optional, 12 characters or more: opens the team dashboard. Only here, never on mistly.cc. |
+| `MISTID_PANEL_URL` | `https://a0.mistly.cc` by default: the only address where the dashboard answers. |
 | `PORT` | 3100 by default. |
 | `MISTID_DEV=1` | Local use only: `http://`, cookies without `Secure`, temporary key. |
+
+## Team dashboard
+
+`https://a0.mistly.cc` is served by this container (`src/panel/`): players, cosmetics, shop, reports, bugs, reviews, log. The data stays on mistly.cc, which gives it only to requests signed by Mist ID (see [SECURITY.md](SECURITY.md)); mistly.cc needs `MISTID_PUBLIC_KEY`. To set it up: add `ADMIN_PASSWORD`, then the domain `https://a0.mistly.cc` next to `https://id.mistly.cc` in Coolify (same application, same port).
 
 ## Administration
 
