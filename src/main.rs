@@ -262,5 +262,27 @@ async fn main() {
     let app = routes(etat);
     let ecoute = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.expect("port");
     println!("Mistly ID sur le port {port}");
-    axum::serve(ecoute, app).with_graceful_shutdown(arret()).await.expect("serveur");
+    servir(ecoute, app, arret()).await;
+}
+
+/// Temps laissé aux requêtes en cours quand le serveur s'arrête.
+const DELAI_ARRET: Duration = Duration::from_secs(2);
+
+/// Sert jusqu'à `arret`, puis laisse au plus `DELAI_ARRET` aux requêtes en cours. Une seule requête
+/// inachevée retiendrait sinon le processus 30 secondes : son port est déjà fermé, mais le proxy lui
+/// envoie des visiteurs tant que son conteneur existe (erreurs 502 à chaque déploiement). Rien ne se
+/// perd : chaque changement est déjà écrit sur le disque.
+async fn servir(ecoute: tokio::net::TcpListener, app: Router, arret: impl Future<Output = ()> + Send + 'static) {
+    let (prevenir, prevenu) = tokio::sync::oneshot::channel::<()>();
+    let serveur = axum::serve(ecoute, app).with_graceful_shutdown(async move {
+        arret.await;
+        let _ = prevenir.send(());
+    });
+    tokio::select! {
+        r = serveur.into_future() => r.expect("serveur"),
+        () = async {
+            let _ = prevenu.await;
+            tokio::time::sleep(DELAI_ARRET).await;
+        } => {}
+    }
 }

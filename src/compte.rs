@@ -31,7 +31,7 @@ use crate::profil::{self, Cosmetique};
 use crate::stockage::{DELAI_UTILISATEUR, Fournisseur, MAX_PSEUDOS};
 use crate::synchro::LANGUES;
 
-const THEMES: [(&str, &str); 3] = [("Brume (clair)", "Mist (light)"), ("Nuit (sombre)", "Night (dark)"), ("Comme Windows", "Like Windows")];
+const THEMES: [(&str, &str); 3] = [("Brume (clair)", "Mist (light)"), ("Nuit (sombre)", "Night (dark)"), ("Comme ton ordinateur", "Like your computer")];
 
 /// Ce que demande l'adresse de la page.
 #[derive(Default)]
@@ -637,8 +637,8 @@ fn connexions(etat: &Etat, fr: bool, s: &Connecte) -> Markup {
 // ───────────── Réglages ─────────────
 
 /// Une ligne dont la valeur se modifie dans une fenêtre.
-fn modifiable(fr: bool, id: &str, titre: &str, valeur: &str, contenu: Markup) -> Markup {
-    rangee(None, titre, html! { (valeur) }, html! {
+fn modifiable(fr: bool, id: &str, titre: &str, valeur: Markup, contenu: Markup) -> Markup {
+    rangee(None, titre, valeur, html! {
         button.btn type="button" popovertarget=(id) { (t(fr, "Modifier", "Change")) }
         (fenetre(id, titre, contenu))
     })
@@ -655,6 +655,22 @@ fn changer(fr: bool, csrf: &str, id: &str, vers: &str, champs: Markup) -> Markup
     }
 }
 
+/// Un réglage du launcher choisi d'un clic, dans sa fenêtre : chaque case est un bouton d'envoi.
+fn choisir(fr: bool, csrf: &str, id: &str, cle: &str, classe: &str, cases: Markup) -> Markup {
+    html! {
+        form method="post" action="/account/launcher" {
+            input type="hidden" name="csrf" value=(csrf);
+            input type="hidden" name="cle" value=(cle);
+            div class=(classe) { (cases) }
+        }
+        div.fenetre-fin { (annuler(fr, id)) }
+    }
+}
+
+fn drapeau(langue: &str) -> Markup {
+    html! { img.drapeau src={ "/assets/drapeau-" (langue) ".png" } alt="" width="36" height="24"; }
+}
+
 fn reglages(etat: &Etat, fr: bool, s: &Connecte) -> Markup {
     let (c, csrf) = (&s.compte, s.csrf.as_str());
     let synchro = c.synchro.then(|| etat.stockage.lire_synchro(&c.id)).flatten();
@@ -664,10 +680,10 @@ fn reglages(etat: &Etat, fr: bool, s: &Connecte) -> Markup {
     html! {
         h3 { (t(fr, "Ton profil", "Your profile")) }
         div.groupe {
-            (modifiable(fr, "p-nom", nom, &c.nom, changer(fr, csrf, "p-nom", "/account/name", html! {
+            (modifiable(fr, "p-nom", nom, html! { (c.nom) }, changer(fr, csrf, "p-nom", "/account/name", html! {
                 input type="text" name="nom" value=(c.nom) maxlength="32" minlength="2" required autofocus aria-label=(nom);
             })))
-            (modifiable(fr, "p-utilisateur", utilisateur, &format!("@{}", c.utilisateur), html! {
+            (modifiable(fr, "p-utilisateur", utilisateur, html! { "@" (c.utilisateur) }, html! {
                 @if let Some(j) = attente {
                     p { (t(fr, "Tu pourras le changer dans ", "You can change it again in ")) (j) (t(fr, " jour(s).", " day(s).")) }
                     div.fenetre-fin { button.btn.plein type="button" popovertarget="p-utilisateur" popovertargetaction="hide" { "OK" } }
@@ -714,14 +730,19 @@ fn reglages(etat: &Etat, fr: bool, s: &Connecte) -> Markup {
                 @let langue = r["langue"].as_str().unwrap_or("");
                 @let theme = r["theme"].as_i64().unwrap_or(1);
                 @let profils = sy.donnees["profils"].as_array().map_or(0, |l| l.len());
-                (modifiable(fr, "p-langue", t(fr, "Langue", "Language"), LANGUES.iter().find(|(l, _)| *l == langue).map_or("English", |(_, n)| *n), changer(fr, csrf, "p-langue", "/account/launcher", html! {
-                    input type="hidden" name="cle" value="langue";
-                    select name="valeur" aria-label=(t(fr, "Langue", "Language")) { @for (code, nom) in LANGUES { option value=(code) selected[code == langue] { (nom) } } }
-                })))
-                (modifiable(fr, "p-theme", t(fr, "Thème", "Theme"), usize::try_from(theme).ok().and_then(|i| THEMES.get(i)).map_or("", |th| t(fr, th.0, th.1)), changer(fr, csrf, "p-theme", "/account/launcher", html! {
-                    input type="hidden" name="cle" value="theme";
-                    select name="valeur" aria-label=(t(fr, "Thème", "Theme")) { @for (i, th) in THEMES.iter().enumerate() { option value=(i) selected[i as i64 == theme] { (t(fr, th.0, th.1)) } } }
-                })))
+                @let (code, langue) = LANGUES.iter().find(|(l, _)| *l == langue).unwrap_or(&LANGUES[0]);
+                (modifiable(fr, "p-langue", t(fr, "Langue", "Language"), html! { (drapeau(code)) span.lecteur { (langue) } },
+                    choisir(fr, csrf, "p-langue", "langue", "cases-langue", html! {
+                        @for (l, nom) in LANGUES {
+                            button type="submit" name="valeur" value=(l) title=(nom) aria-label=(nom) aria-current=[(l == *code).then_some("true")] { (drapeau(l)) }
+                        }
+                    })))
+                (modifiable(fr, "p-theme", t(fr, "Thème", "Theme"), html! { (usize::try_from(theme).ok().and_then(|i| THEMES.get(i)).map_or("", |th| t(fr, th.0, th.1))) },
+                    choisir(fr, csrf, "p-theme", "theme", "cases-theme", html! {
+                        @for (i, th) in THEMES.iter().enumerate() {
+                            button type="submit" name="valeur" value=(i) aria-current=[(i as i64 == theme).then_some("true")] { span class={ "teinte t" (i) } {} (t(fr, th.0, th.1)) }
+                        }
+                    })))
                 (rangee(None, t(fr, "Profils sauvegardés", "Saved profiles"), html! { (t(fr, "Tes profils de jeu, gardés avec ton Mist ID", "Your game profiles, kept with your Mist ID")) }, html! { span.nombre { (profils) } }))
             }
             (rangee(None, t(fr, "Partager des statistiques anonymes", "Share anonymous statistics"),
