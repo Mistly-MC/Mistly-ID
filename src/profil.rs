@@ -47,6 +47,8 @@ pub struct Skin {
 #[derive(Default)]
 pub struct Cache {
     skins: Mutex<HashMap<String, (Instant, Arc<Skin>)>>,
+    /// les vignettes de la garde-robe
+    pub apercus: crate::apercu::Cache,
 }
 
 /// Les comptes Minecraft d'un Mist ID, premium d'abord : (pseudo, premium).
@@ -88,7 +90,8 @@ pub async fn skin(etat: &Etat, pseudo: &str) -> Option<Arc<Skin>> {
         Ok(r) if r.status().is_success() => r.json::<Value>().await.ok().and_then(|v| v["slim"].as_bool()).unwrap_or(false),
         _ => false,
     };
-    let s = Arc::new(Skin { png: png.to_vec(), fin, ancien });
+    let png = ancien.then(|| crate::apercu::sans_chapeau_plein(&png)).flatten().unwrap_or_else(|| png.to_vec());
+    let s = Arc::new(Skin { png, fin, ancien });
     let mut cache = etat.profil.skins.lock().unwrap();
     if cache.len() >= MAX_CACHE {
         cache.retain(|_, (q, _)| q.elapsed() < DUREE_CACHE);
@@ -111,8 +114,8 @@ pub struct Cosmetique {
     pub debloque: bool,
     pub equipe: bool,
     pub desactive: bool,
-    /// Couleur choisie (ailes), sinon vide
-    pub teinte: String,
+    /// Couleur choisie (ailes) ou épaule (Minime), sinon vide
+    pub option: String,
 }
 
 /// Les cosmétiques Mistly du compte Minecraft `pseudo` de ce Mist ID. `None` : mistly.cc
@@ -144,7 +147,11 @@ pub async fn cosmetiques(etat: &Etat, c: &Compte, pseudo: &str) -> Option<Vec<Co
                     debloque: debloques.contains(id),
                     equipe: equipes.contains(id) && debloques.contains(id) && !desactives.contains(id),
                     desactive: desactives.contains(id),
-                    teinte: if x["place"] == "wings" { texte(&tenue["wingsTint"], 16) } else { String::new() },
+                    option: match x["place"].as_str() {
+                        Some("wings") if id == "mist_wings" => texte(&tenue["wingsTint"], 16),
+                        Some("pet") => texte(&tenue["petSide"], 8),
+                        _ => String::new(),
+                    },
                 })
             })
             .collect(),

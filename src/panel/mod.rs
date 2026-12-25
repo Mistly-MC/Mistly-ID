@@ -310,6 +310,7 @@ fn retour_mist_id(etat: &Arc<Etat>, entetes: &HeaderMap, uri: &Uri) -> Response 
         return refus("This Mist ID is not an admin.");
     }
     noter(etat, &ip, &format!("Signed in to the dashboard (@{})", c.utilisateur));
+    etat.stockage.noter_panel(&c.id);
     let mut res = redirection("/admin");
     ajouter_cookie(&mut res, &poser_nom(etat, COOKIE_ETAPE, "", 0));
     ajouter_cookie(&mut res, &poser(etat, &etat.panel.ouvrir(&c.id), session::INACTIVITE));

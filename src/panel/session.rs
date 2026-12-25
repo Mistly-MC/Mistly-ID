@@ -146,6 +146,16 @@ impl Panel {
         Some((x.compte.clone(), x.csrf.clone()))
     }
 
+    /// Ce Mist ID a-t-il une session ouverte ?
+    pub fn ouvert(&self, compte: &str) -> bool {
+        self.sessions.lock().unwrap().values().any(|x| x.compte == compte && x.valide())
+    }
+
+    /// Ferme toutes les sessions de ce Mist ID.
+    pub fn fermer_compte(&self, compte: &str) {
+        self.sessions.lock().unwrap().retain(|_, x| x.compte != compte);
+    }
+
     pub fn fermer(&self, jeton: &str) {
         self.sessions.lock().unwrap().remove(&empreinte(jeton));
     }
