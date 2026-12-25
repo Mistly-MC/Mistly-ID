@@ -952,6 +952,17 @@ async fn page_du_compte() {
         let (_, h, _) = envoyer(&etat, post(chemin, &format!("csrf={csrf}&{corps}"), Some(&cookie), Some(URL))).await;
         assert_eq!(lieu(&h), vers, "{chemin} {corps}");
     }
+    // le launcher synchronisé : la langue en drapeaux, le thème en couleurs, un clic enregistre
+    etat.stockage.regler_synchro(&c.id, true);
+    etat.stockage.ecrire_synchro(&c.id, serde_json::json!({ "reglages": { "langue": "uk", "theme": 0 } }), "PC").unwrap();
+    let (_, _, page) = envoyer(&etat, get("/", Some(&cookie))).await;
+    assert_eq!(page.matches("/assets/drapeau-").count(), crate::synchro::LANGUES.len() + 1);
+    assert!(page.contains(r#"value="uk" title="Українська" aria-label="Українська" aria-current="true""#) && page.contains(r#"value="0" aria-current="true""#));
+    assert_eq!(envoyer(&etat, get("/assets/drapeau-uk.png", None)).await.0, StatusCode::OK);
+    assert_eq!(envoyer(&etat, get("/assets/drapeau-xx.png", None)).await.0, StatusCode::NOT_FOUND);
+    let (_, h, _) = envoyer(&etat, post("/account/launcher", &format!("csrf={csrf}&cle=langue&valeur=fr"), Some(&cookie), Some(URL))).await;
+    assert_eq!(lieu(&h), "/?msg=saved");
+    assert_eq!(etat.stockage.lire_synchro(&c.id).unwrap().donnees["reglages"]["langue"], "fr");
     // vignettes : les siennes seulement, en cache privé
     let (s, h, _) = envoyer(&etat, get("/account/preview/Lea_hl/bunny", Some(&cookie))).await;
     assert_eq!((s, h[header::CONTENT_TYPE].to_str().unwrap()), (StatusCode::OK, "image/png"));
@@ -959,5 +970,18 @@ async fn page_du_compte() {
     for (chemin, cookie) in [("/account/preview/Notch/bunny", Some(cookie.as_str())), ("/account/preview/Lea_hl/inconnu", Some(cookie.as_str())), ("/account/preview/Lea_hl/bunny", None)] {
         assert_eq!(envoyer(&etat, get(chemin, cookie)).await.0, StatusCode::NOT_FOUND, "{chemin}");
     }
+    let _ = std::fs::remove_dir_all(dossier);
+}
+
+/// Une requête jamais finie ne retient pas l'arrêt du serveur (des 502 à chaque déploiement).
+#[tokio::test]
+async fn arret_rapide() {
+    use tokio::io::AsyncWriteExt;
+    let (etat, dossier) = etat();
+    let ecoute = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let mut client = tokio::net::TcpStream::connect(ecoute.local_addr().unwrap()).await.unwrap();
+    client.write_all(b"GET /health HTTP/1.1\r\n").await.unwrap();
+    let arret = tokio::time::sleep(std::time::Duration::from_millis(200));
+    tokio::time::timeout(std::time::Duration::from_secs(10), crate::servir(ecoute, crate::routes(etat), arret)).await.expect("le serveur s'arrête");
     let _ = std::fs::remove_dir_all(dossier);
 }

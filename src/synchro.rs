@@ -54,6 +54,28 @@ pub const LANGUES: [(&str, &str); 15] = [
     ("ja", "日本語"),
 ];
 
+/// Le drapeau d'une langue, le même que dans le launcher (`/assets/drapeau-fr.png`, liste fermée).
+pub fn drapeau(langue: &str) -> Option<&'static [u8]> {
+    Some(match langue {
+        "en" => include_bytes!("../public/drapeaux/us.png"),
+        "fr" => include_bytes!("../public/drapeaux/fr.png"),
+        "es" => include_bytes!("../public/drapeaux/es.png"),
+        "it" => include_bytes!("../public/drapeaux/it.png"),
+        "pt" => include_bytes!("../public/drapeaux/pt.png"),
+        "de" => include_bytes!("../public/drapeaux/de.png"),
+        "nl" => include_bytes!("../public/drapeaux/nl.png"),
+        "pl" => include_bytes!("../public/drapeaux/pl.png"),
+        "tr" => include_bytes!("../public/drapeaux/tr.png"),
+        "ru" => include_bytes!("../public/drapeaux/ru.png"),
+        "uk" => include_bytes!("../public/drapeaux/ua.png"),
+        "id" => include_bytes!("../public/drapeaux/id.png"),
+        "ko" => include_bytes!("../public/drapeaux/kr.png"),
+        "zh" => include_bytes!("../public/drapeaux/cn.png"),
+        "ja" => include_bytes!("../public/drapeaux/jp.png"),
+        _ => return None,
+    })
+}
+
 /// `GET /api/sync`
 pub async fn lire(State(etat): State<Arc<Etat>>, entetes: HeaderMap) -> Response {
     if !etat.debit.compter(Sorte::Jeton, &adresse(&entetes)) {
@@ -243,6 +265,7 @@ mod tests {
     fn reglages_du_panel_verifies() {
         assert_eq!(valeur_launcher("langue", "fr"), Some(json!("fr")));
         assert_eq!(valeur_launcher("langue", "../x"), None);
+        assert!(LANGUES.iter().all(|(l, _)| drapeau(l).is_some()) && drapeau("xx").is_none());
         assert_eq!(valeur_launcher("theme", "2"), Some(json!(2)));
         assert_eq!(valeur_launcher("theme", "9"), None);
         assert_eq!(valeur_launcher("ram_mo", "4096"), None);

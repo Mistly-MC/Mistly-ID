@@ -78,9 +78,10 @@ pub async fn style() -> Response {
         .into_response()
 }
 
-/// `GET /assets/{fichier}` : l'icône et les polices, compilées dans le binaire (liste fermée).
+/// `GET /assets/{fichier}` : l'icône, les polices, les textures et les drapeaux, compilés dans le binaire (liste fermée).
 pub async fn ressource(Path(fichier): Path<String>) -> Response {
-    if let Some(png) = crate::tenue::texture(&fichier) {
+    let drapeau = fichier.strip_prefix("drapeau-").and_then(|f| f.strip_suffix(".png")).and_then(crate::synchro::drapeau);
+    if let Some(png) = crate::tenue::texture(&fichier).or(drapeau) {
         return ([(header::CONTENT_TYPE, "image/png")], png).into_response();
     }
     let (genre, octets): (&str, &'static [u8]) = match fichier.as_str() {
