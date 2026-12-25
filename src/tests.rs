@@ -923,6 +923,11 @@ async fn page_du_compte() {
     envoyer(&etat, post("/account/signout-everywhere", &format!("csrf={csrf}"), Some(&cookie), Some(URL))).await;
     assert!(etat.panel.session(&panel, true).is_none());
 
+    // un fichier public se garde un jour, son absence jamais (Cloudflare)
+    for (chemin, cache) in [("/assets/cosm-halo.png", "public"), ("/assets/cosm-rien.png", "no-store"), ("/account/preview/Notch/bunny", "no-store")] {
+        let (_, h, _) = envoyer(&etat, get(chemin, Some(&cookie))).await;
+        assert!(h[header::CACHE_CONTROL].to_str().unwrap().starts_with(cache), "{chemin}");
+    }
     // vignettes : les siennes seulement, en cache privé
     let (s, h, _) = envoyer(&etat, get("/account/preview/Lea_hl/bunny", Some(&cookie))).await;
     assert_eq!((s, h[header::CONTENT_TYPE].to_str().unwrap()), (StatusCode::OK, "image/png"));
