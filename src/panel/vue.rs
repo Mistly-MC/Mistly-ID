@@ -24,8 +24,6 @@ use crate::outils::uuid_hors_ligne;
 use crate::pages::{SCENE, SITE};
 use crate::stockage::Stockage;
 
-/// La liste de tous les Mist ID (réservée aux Mist ID de `MISTID_ADMINS`).
-const MISTID_ADMIN: &str = "https://id.mistly.cc/admin";
 const DISCORD_URL: &str = "https://discord.mistly.cc";
 const GITHUB_URL: &str = "https://github.com/Mistly-MC";
 const STATUS_URL: &str = "https://status.mistly.cc";
@@ -90,9 +88,10 @@ pub struct Flash<'a> {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Onglet {
+pub(super) enum Onglet {
     Accueil,
     Joueurs,
+    MistId,
     Cosmetiques,
     Boutique,
     Docs,
@@ -123,7 +122,7 @@ fn date(secs: u64) -> String {
 }
 
 /// « il y a 3 h », « il y a 2 j ».
-fn il_y_a(secs: u64) -> String {
+pub(super) fn il_y_a(secs: u64) -> String {
     let ecart = crate::outils::maintenant().saturating_sub(secs);
     match ecart {
         0..60 => "just now".into(),
@@ -184,6 +183,7 @@ impl Onglet {
         match self {
             Onglet::Accueil => "Overview",
             Onglet::Joueurs => "Players",
+            Onglet::MistId => "Mist ID users",
             Onglet::Cosmetiques => "Cosmetics",
             Onglet::Boutique => "Shop",
             Onglet::Docs => "Docs",
@@ -199,6 +199,7 @@ impl Onglet {
         match self {
             Onglet::Accueil => icons::grid(),
             Onglet::Joueurs => icons::user(),
+            Onglet::MistId => icons::id_card(),
             Onglet::Cosmetiques => icons::sparkles(),
             Onglet::Boutique => icons::bag(),
             Onglet::Docs => icons::bolt(),
@@ -214,6 +215,7 @@ impl Onglet {
         match self {
             Onglet::Accueil => "/admin",
             Onglet::Joueurs => "/admin/players",
+            Onglet::MistId => "/admin/mistid",
             Onglet::Cosmetiques => "/admin/cosmetics",
             Onglet::Boutique => "/admin/shop",
             Onglet::Docs => "/admin/docs",
@@ -227,9 +229,9 @@ impl Onglet {
     }
 }
 
-fn shell(titre: &str, onglet: Option<Onglet>, flash: Option<&Flash>, corps: Markup) -> Markup {
+pub(super) fn shell(titre: &str, onglet: Option<Onglet>, flash: Option<&Flash>, corps: Markup) -> Markup {
     let v = VERSION.as_str();
-    let onglets = [Onglet::Accueil, Onglet::Todo, Onglet::Joueurs, Onglet::Cosmetiques, Onglet::Boutique, Onglet::Rapports, Onglet::Bugs, Onglet::Avis, Onglet::Journal, Onglet::Base, Onglet::Docs];
+    let onglets = [Onglet::Accueil, Onglet::Todo, Onglet::Joueurs, Onglet::MistId, Onglet::Cosmetiques, Onglet::Boutique, Onglet::Rapports, Onglet::Bugs, Onglet::Avis, Onglet::Journal, Onglet::Base, Onglet::Docs];
     html! {
         (DOCTYPE)
         html lang="en" data-theme="dark" {
@@ -264,8 +266,6 @@ fn shell(titre: &str, onglet: Option<Onglet>, flash: Option<&Flash>, corps: Mark
                             }
                         }
                         div.rail-foot {
-                            // les Mist ID : leur liste, sur id.mistly.cc
-                            a href=(MISTID_ADMIN) target="_blank" rel="noopener" aria-label="Mist ID users" { (icons::id_card()) span.tip { "Mist ID users" } }
                             a href=(site("/")) target="_blank" rel="noopener" aria-label="View site" { (icons::globe()) span.tip { "View site" } }
                         }
                     }
@@ -299,7 +299,7 @@ fn shell(titre: &str, onglet: Option<Onglet>, flash: Option<&Flash>, corps: Mark
 }
 
 /// Sous la barre du haut (qui porte déjà le titre) : la phrase qui présente la page.
-fn entete(_titre: &str, sous: Option<&str>) -> Markup {
+pub(super) fn entete(_titre: &str, sous: Option<&str>) -> Markup {
     html! {
         @if let Some(s) = sous { p.page-sub { (s) } }
     }
@@ -338,7 +338,7 @@ pub fn connexion(erreur: Option<&str>) -> Markup {
                         div.lg-main {
                             img.lg-logo src="/assets/icone.png" alt="" width="56" height="56";
                             h1 { "Mistly " strong { "Admin" } }
-                            p.lg-sub { "The team dashboard." }
+                            p.lg-sub { "The team password, then your Mist ID." }
                             form.lg-form #login method="post" action="/admin/login" data-error=[erreur.map(|_| "1")] {
                                 label.sr for="pw" { "Password" }
                                 div.lg-field {
@@ -348,7 +348,7 @@ pub fn connexion(erreur: Option<&str>) -> Markup {
                                 }
                                 @if let Some(e) = erreur { p.lg-err role="alert" { (icons::alert()) (e) } }
                                 button.lg-btn.solid type="submit" {
-                                    span.t { "Sign in" }
+                                    span.t { "Continue with Mist ID" }
                                     (icons::arrow_right())
                                 }
                             }
@@ -462,8 +462,8 @@ fn accueil(flash: &Flash, d: &m::Accueil) -> Markup {
                     }
                     @if let Some(t) = telemetrie { (repartition(t)) }
                     div.side-sec {
-                        div.side-head { h2 { "Mist ID" } a.more href=(MISTID_ADMIN) target="_blank" rel="noopener" { "All users" } }
-                        p.empty { "Every Mist ID account (search, premium and offline names, launcher, ban) is listed on id.mistly.cc/admin, for the team's Mist IDs only. The website never gets these accounts." }
+                        div.side-head { h2 { "Mist ID" } a.more href="/admin/mistid" { "All users" } }
+                        p.empty { "Every Mist ID account: Minecraft names, launcher, bans and the admin role. The website never gets these accounts." }
                     }
                     div.side-sec {
                         div.side-head { h2 { "Open a report" } }
@@ -767,7 +767,7 @@ fn fiche(flash: &Flash, d: &m::Joueur, mist_id: Option<&str>) -> Markup {
                         div { span { "Sign-ins" } strong { (f.logins) } }
                         div { span { "Early player" } strong { @if early_ok { "yes" } @else { "no" } } }
                         div { span { "Account" } strong { @if uuid.as_bytes().get(12) == Some(&b'3') { "offline" } @else { "premium" } } }
-                        @if let Some(u) = mist_id { div { span { "Mist ID" } strong { a href=(format!("{MISTID_ADMIN}?q={u}")) target="_blank" rel="noopener" { "@" (u) } } } }
+                        @if let Some(u) = mist_id { div { span { "Mist ID" } strong { a href=(format!("/admin/mistid?q={u}")) { "@" (u) } } } }
                         @if let Some(depuis) = en_ligne { div { span { "Playing for" } strong { (duree(*depuis)) } } }
                     }
                     @if let Some(n) = nom {
@@ -1021,9 +1021,10 @@ const API: [(&str, &[Route]); 5] = [
         ("GET", "/site.webmanifest", "public", "Web app manifest (icon, name, colors)."),
     ]),
     ("Dashboard (a0.mistly.cc, in the Mist ID container)", &[
-        ("GET/POST", "/admin/login · /admin/logout", "password", "Session kept in memory by Mist ID (hashed token, HttpOnly, Secure, SameSite=Strict, 5 min without activity). 5 wrong passwords block the address for 15 minutes, then longer."),
-        ("GET", "/admin/online.json", "session", "Live numbers of the overview, refreshed every 15 s."),
-        ("GET/POST", "/admin/…", "session", "Every page of this dashboard. Mist ID asks the website for the data and draws the page."),
+        ("GET/POST", "/login · /auth · /logout", "password + admin Mist ID", "The team password, then a Mist ID with the admin role, checked again on every request. Session kept in memory by Mist ID (hashed token, HttpOnly, Secure, SameSite=Strict, 5 min without activity). 5 wrong passwords block the address for 15 minutes, then longer."),
+        ("GET", "/online.json", "session", "Live numbers of the overview, refreshed every 15 s."),
+        ("GET/POST", "/mistid", "session", "Every Mist ID account: search, ban, admin role (owners only). This data is in the Mist ID container."),
+        ("GET/POST", "/…", "session", "Every other page of this dashboard. These paths start at the secret address (MISTID_PANEL_PATH); anything else answers 404. Mist ID asks the website for the data and draws the page."),
         ("GET/POST", "/api/staff/… (on mistly.cc)", "Mist ID signature", "The data behind each page. Only answers requests signed with the Mist ID private key (EdDSA): valid 30 s, once, for one exact method, path and body. 404 for everyone else."),
     ]),
 ];

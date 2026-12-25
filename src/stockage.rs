@@ -162,6 +162,9 @@ pub struct Compte {
     /// Dernière connexion à mistly.cc avec ce Mist ID (bug tracker), 0 : jamais.
     #[serde(default)]
     pub site_vu: u64,
+    /// Rôle admin : ouvre le tableau de bord de l'équipe, donné par un propriétaire.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub admin: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -478,6 +481,11 @@ impl Stockage {
         t
     }
 
+    /// Donne ou retire le rôle admin (tableau de bord de l'équipe).
+    pub fn regler_admin(&self, compte: &str, admin: bool) -> Result<(), Refus> {
+        self.modifier_compte(compte, |c| c.admin = admin)
+    }
+
     /// mistly.cc vient de connecter ce compte (bug tracker).
     pub fn noter_site(&self, compte: &str) {
         let _ = self.modifier_compte(compte, |c| c.site_vu = maintenant());
@@ -631,6 +639,7 @@ impl Stockage {
             telemetrie_at: 0,
             launcher: None,
             site_vu: 0,
+            admin: false,
         };
         *c.lien_mut(f) = Some(id_externe.to_string());
         d.index_liens.insert(cle, c.id.clone());
@@ -849,6 +858,7 @@ impl Stockage {
     pub fn bannir(&self, compte: &str, raison: &str) -> Result<(), Refus> {
         let mut d = self.donnees.lock().unwrap();
         let c = d.comptes.get_mut(compte).ok_or(Refus::Inconnu)?;
+        c.admin = false;
         c.banni = Some(Ban {
             raison: raison.to_string(),
             date: maintenant(),

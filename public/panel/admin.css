@@ -593,3 +593,16 @@ dialog.confirm::backdrop{background:rgb(5 5 8 / .6);backdrop-filter:blur(3px)}
 .review-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .review-head form { margin-left: auto; }
 .review-text { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ---------- Mist ID users ---------- */
+.tbl.mistid small{display:block}
+.tbl.mistid td.btns form,.tbl.mistid td.btns details{display:inline-block;margin-left:6px;vertical-align:top}
+.tbl.mistid a.tag:hover{color:var(--txt)}
+.ban summary{list-style:none;cursor:pointer}
+.ban summary::-webkit-details-marker{display:none}
+.ban[open] summary{display:none}
+/* le ban ouvert prend la place des autres boutons : la ligne ne s'élargit pas */
+.tbl.mistid td.btns:has(.ban[open])>form{display:none}
+.tbl.mistid .who~.tag{margin:6px 4px 0 0}
+.ban form{display:inline-flex!important;gap:6px;margin:0!important}
+.ban input[type=text]{width:130px;height:32px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--txt);font-size:12.5px}

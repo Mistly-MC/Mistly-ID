@@ -14,6 +14,8 @@
 // Tableau de bord de l'équipe : têtes des joueurs, copie, confirmations, chiffres en direct,
 // filtre du journal d'un rapport et vérification du JSON de la base.
 (() => {
+  // Où commence le tableau de bord : l'adresse de ce fichier, sans sa fin
+  const BASE = new URL(document.currentScript.src).pathname.replace(/\/js\/admin\.js$/, "");
   "use strict";
   const calme = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -122,7 +124,7 @@
         const img = new Image();
         img.onload = () => ok(img);
         img.onerror = ko;
-        img.src = "/skin/" + encodeURIComponent(name);
+        img.src = BASE + "/skin/" + encodeURIComponent(name);
       }));
     }
     return skins.get(name);
@@ -160,12 +162,12 @@
       rail.scrollTo({ left: a.offsetLeft - (rail.clientWidth - a.offsetWidth) / 2, behavior: anime ? "smooth" : "auto" });
     }
   };
-  // l'icône d'une adresse : la plus longue qui la commence (« /admin » seulement pour elle-même)
+  // l'icône d'une adresse : la plus longue qui la commence (l'accueil seulement pour elle-même)
   const icone = (chemin) => {
     let meilleur = null;
     for (const a of liens) {
       const h = new URL(a.href).pathname;
-      const ok = h === "/admin" ? chemin === "/admin" || chemin === "/admin/" : chemin === h || chemin.startsWith(h + "/");
+      const ok = h === BASE ? chemin === BASE || chemin === BASE + "/" : chemin === h || chemin.startsWith(h + "/");
       if (ok && (!meilleur || h.length > new URL(meilleur.href).pathname.length)) meilleur = a;
     }
     return meilleur;
@@ -218,7 +220,7 @@
     const online = document.getElementById("online");
     if (!online || document.hidden) return;
     try {
-      const r = await fetch("/admin/online.json", { cache: "no-store", headers: { "X-Mistly-Auto": "1" } });
+      const r = await fetch(BASE + "/online.json", { cache: "no-store", headers: { "X-Mistly-Auto": "1" } });
       if (!r.ok) return;
       const d = await r.json();
       const set = (id, v) => {
@@ -241,7 +243,7 @@
         const wear = p.launcher ? `Page: ${p.launcher}` : [p.cosmetic, p.hat].filter(Boolean).map((c) => names[c] || c).join(" + ") || "—";
         const label = p.name || p.uuid.slice(0, 8) + "…";
         const ou = p.launcher ? ' <span class="tag where-launcher">launcher</span>' : ' <span class="tag on">in-game</span>';
-        return `<li><canvas class="head" width="8" height="8" ${p.name ? `data-name="${esc(p.name)}"` : ""} style="width:34px;height:34px" aria-hidden="true"></canvas><a href="/admin/players/${esc(p.uuid)}"><strong>${esc(label)}${ou}</strong><span>${esc(wear)}</span></a><span class="since">${since(p.since)}</span></li>`;
+        return `<li><canvas class="head" width="8" height="8" ${p.name ? `data-name="${esc(p.name)}"` : ""} style="width:34px;height:34px" aria-hidden="true"></canvas><a href="${BASE}/players/${esc(p.uuid)}"><strong>${esc(label)}${ou}</strong><span>${esc(wear)}</span></a><span class="since">${since(p.since)}</span></li>`;
       }).join("");
       online.innerHTML = `<ul class="msgs">${rows}</ul>`;
       heads(online);
@@ -459,7 +461,7 @@
     const cible = new URL(url, location.href);
     allumer(cible.pathname, !calme);
     zone.classList.add("sortie");
-    const moi = enCours = fetch(cible, { headers: { "X-Requested-With": "admin" } }).then(r => (r.redirected && !new URL(r.url).pathname.startsWith("/admin") ? null : r.ok || r.status === 404 ? r : null)).catch(() => null);
+    const moi = enCours = fetch(cible, { headers: { "X-Requested-With": "admin" } }).then(r => (r.redirected && !new URL(r.url).pathname.startsWith(BASE) ? null : r.ok || r.status === 404 ? r : null)).catch(() => null);
     const [r] = await Promise.all([moi, new Promise(ok => setTimeout(ok, calme ? 0 : 140))]);
     if (moi !== enCours) return;
     if (!r) { location.href = cible.href; return; }
@@ -480,7 +482,7 @@
     requestAnimationFrame(() => requestAnimationFrame(() => zone.classList.remove("entree")));
     brancher(zone);
   };
-  const interne = (u) => u.origin === location.origin && u.pathname.startsWith("/admin") && !/\.json$/.test(u.pathname) && u.pathname !== "/admin/logout";
+  const interne = (u) => u.origin === location.origin && u.pathname.startsWith(BASE) && !/\.json$/.test(u.pathname) && u.pathname !== BASE + "/logout";
   document.addEventListener("click", (e) => {
     const a = e.target.closest("a[href]");
     if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || a.target === "_blank" || a.hasAttribute("download")) return;
@@ -522,11 +524,11 @@
     try {
       const r = await fetch(location.href, { cache: "no-store", headers: { "X-Requested-With": "admin", "X-Mistly-Auto": "1" } });
       // session expirée : la page de connexion
-      if (r.redirected && new URL(r.url).pathname === "/admin/login") { location.href = "/admin/login"; return; }
+      if (r.redirected && new URL(r.url).pathname === BASE + "/login") { location.href = BASE + "/login"; return; }
       if (!r.ok || occupe()) return;
       const doc = new DOMParser().parseFromString(await r.text(), "text/html");
       const neuve = doc.querySelector(".scroll");
-      if (!neuve) { location.href = "/admin/login"; return; }
+      if (!neuve) { location.href = BASE + "/login"; return; }
       // le HTML brut reçu, bloc par bloc (le DOM, lui, est modifié par la page : têtes, courbes)
       const bruts = [...neuve.children].map(n => n.outerHTML);
       const avant = derniers;
