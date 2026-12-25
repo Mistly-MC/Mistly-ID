@@ -75,16 +75,37 @@ impl Image {
     }
 }
 
-/// Les très vieux skins (64×32) sans transparence ont une couche du chapeau toute noire : le jeu ne la
-/// montre pas, nous non plus. None : rien à changer.
-pub fn sans_chapeau_plein(png: &[u8]) -> Option<Vec<u8>> {
-    let mut i = Image::lire(png)?;
-    let l = i.largeur;
-    let chapeau = |n: &usize| n % l >= 32;
-    if (0..i.pixels.len()).filter(chapeau).any(|n| n / l < 16 && i.pixels[n][3] < 128) {
-        return None;
+/// Un vieux skin (64×32) au format d'aujourd'hui (64×64), comme le fait le jeu : le bras et la jambe
+/// gauches copient les droits, retournés, et une couche du chapeau sans aucune transparence (toute
+/// noire) disparaît.
+pub fn moderniser(png: &[u8]) -> Option<Vec<u8>> {
+    let mut i = Image::lire(png).filter(|i| (i.largeur, i.hauteur) == (64, 32))?;
+    let chapeau = |n: &usize| n % 64 >= 32 && n / 64 < 16;
+    if !(0..i.pixels.len()).filter(chapeau).any(|n| i.pixels[n][3] < 128) {
+        (0..i.pixels.len()).filter(chapeau).for_each(|n| i.pixels[n] = [0; 4]);
     }
-    (0..l * 16).filter(chapeau).for_each(|n| i.pixels[n] = [0; 4]);
+    i.hauteur = 64;
+    i.pixels.resize(64 * 64, [0; 4]);
+    // x, y, décalage en x et en y, largeur, hauteur
+    for (x, y, dx, dy, l, h) in [
+        (4, 16, 16, 32, 4, 4),
+        (8, 16, 16, 32, 4, 4),
+        (0, 20, 24, 32, 4, 12),
+        (4, 20, 16, 32, 4, 12),
+        (8, 20, 8, 32, 4, 12),
+        (12, 20, 16, 32, 4, 12),
+        (44, 16, -8, 32, 4, 4),
+        (48, 16, -8, 32, 4, 4),
+        (40, 20, 0, 32, 4, 12),
+        (44, 20, -8, 32, 4, 12),
+        (48, 20, -16, 32, 4, 12),
+        (52, 20, -8, 32, 4, 12),
+    ] {
+        for (a, b) in (0..h).flat_map(|b| (0..l).map(move |a| (a, b))) {
+            let vers = (y + dy + b) * 64 + (x as i32 + dx) as usize + l - 1 - a;
+            i.pixels[vers] = i.pixels[(y + b) * 64 + x + a];
+        }
+    }
     i.png()
 }
 
@@ -218,10 +239,12 @@ fn texture(fichier: &str) -> Option<Arc<Image>> {
     Some(i)
 }
 
-/// La vignette (PNG) de ce cosmétique, porté avec ce skin. None : cosmétique inconnu.
-pub fn vignette(skin: Option<&Skin>, id: &str, option: &str) -> Option<Vec<u8>> {
+/// La vignette (PNG) de ce cosmétique, porté avec ce skin. `familier` : le skin choisi pour le Minime
+/// (sinon celui du joueur). None : cosmétique inconnu.
+pub fn vignette(skin: Option<&Skin>, id: &str, option: &str, familier: Option<&Skin>) -> Option<Vec<u8>> {
     let (fin, ancien) = skin.map_or((false, false), |s| (s.fin, s.ancien));
-    let peau = skin.and_then(|s| Image::lire(&s.png)).filter(|i| i.largeur == 64 && (i.hauteur == 64 || i.hauteur == 32)).unwrap_or_else(Image::mannequin);
+    let peindre = |s: Option<&Skin>| s.and_then(|s| Image::lire(&s.png)).filter(|i| i.largeur == 64 && (i.hauteur == 64 || i.hauteur == 32)).unwrap_or_else(Image::mannequin);
+    let peau = peindre(skin);
     let (base, dessus) = tenue::corps(fin, ancien, false, &Affine::ID);
     let mut objets = vec![
         Objet { faces: &base, texture: &peau, largeur: 64.0, opaque: true },
@@ -231,12 +254,14 @@ pub fn vignette(skin: Option<&Skin>, id: &str, option: &str) -> Option<Vec<u8>> 
     let mut boite = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
     if id == "minime" {
         let gauche = option == "left";
-        let (petit, petit_dessus) = tenue::minime_debout(fin, ancien, gauche);
+        let sien = familier.or(skin);
+        let peau_petit = peindre(sien);
+        let (petit, petit_dessus) = tenue::minime_debout(sien.is_some_and(|s| s.fin), sien.is_some_and(|s| s.ancien), gauche);
         let vue = degres(if gauche { -24.0 } else { 24.0 }, -10.0);
         cadre(&vue, &petit, &mut boite);
         cadre(&vue, &base[..6], &mut boite);
-        objets.push(Objet { faces: &petit, texture: &peau, largeur: 64.0, opaque: true });
-        objets.push(Objet { faces: &petit_dessus, texture: &peau, largeur: 64.0, opaque: false });
+        objets.push(Objet { faces: &petit, texture: &peau_petit, largeur: 64.0, opaque: true });
+        objets.push(Objet { faces: &petit_dessus, texture: &peau_petit, largeur: 64.0, opaque: false });
         return dessiner(&vue, &objets, boite).png();
     }
     let (faces, largeur, fichier) = tenue::debout(id, option)?;
@@ -252,7 +277,7 @@ pub fn vignette(skin: Option<&Skin>, id: &str, option: &str) -> Option<Vec<u8>> 
     dessiner(&vue, &objets, boite).png()
 }
 
-/// (pseudo, cosmétique, option)
+/// (pseudo, cosmétique, option et pseudo du familier)
 type Cle = (String, String, String);
 /// Le PNG, et quand il a été dessiné.
 type Dessin = (Instant, Arc<Vec<u8>>);
@@ -262,17 +287,18 @@ type Dessin = (Instant, Arc<Vec<u8>>);
 pub struct Cache(Mutex<HashMap<Cle, Dessin>>);
 
 impl Cache {
-    /// La vignette de `id` sur le compte Minecraft `pseudo`.
-    pub async fn vignette(&self, pseudo: &str, skin: Option<Arc<Skin>>, id: &str, option: &str) -> Option<Arc<Vec<u8>>> {
-        let cle = (pseudo.to_ascii_lowercase(), id.to_string(), option.to_string());
+    /// La vignette de `id` sur le compte Minecraft `pseudo`. `familier` : le pseudo et le skin choisis
+    /// pour le Minime.
+    pub async fn vignette(&self, pseudo: &str, skin: Option<Arc<Skin>>, id: &str, option: &str, familier: Option<(&str, Arc<Skin>)>) -> Option<Arc<Vec<u8>>> {
+        let cle = (pseudo.to_ascii_lowercase(), id.to_string(), format!("{option}/{}", familier.as_ref().map_or("", |f| f.0)));
         if let Some((quand, png)) = self.0.lock().unwrap().get(&cle)
             && quand.elapsed() < DUREE_CACHE
         {
             return Some(png.clone());
         }
         let sans_skin = skin.is_none();
-        let (_, id, option) = cle.clone();
-        let png = Arc::new(tokio::task::spawn_blocking(move || vignette(skin.as_deref(), &id, &option)).await.ok()??);
+        let (id, option, familier) = (id.to_string(), option.to_string(), familier.map(|f| f.1));
+        let png = Arc::new(tokio::task::spawn_blocking(move || vignette(skin.as_deref(), &id, &option, familier.as_deref())).await.ok()??);
         // le mannequin ne reste pas : le vrai skin prendra sa place dès que mistly.cc répond
         if !sans_skin {
             let mut c = self.0.lock().unwrap();
@@ -295,20 +321,22 @@ mod tests {
     #[test]
     fn vignettes() {
         for id in ["misty_cape", "misty_elytra", "early_cape", "team_cape", "shattered_cape", "cloudly", "bunny", "christmas_hat", "witch_hat", "demon_horns", "halo", "mist_wings", "demon_wings", "angel_wings", "minime"] {
-            let png = vignette(None, id, "").unwrap();
+            let png = vignette(None, id, "", None).unwrap();
             let i = Image::lire(&png).unwrap();
             assert_eq!((i.largeur, i.hauteur), (COTE, COTE), "{id}");
             // le cosmétique n'est pas gris comme le mannequin
             let colores = i.pixels.iter().filter(|p| p[3] > 200).count();
             assert!(colores > COTE * COTE / 10, "{id} : {colores}");
         }
-        assert!(vignette(None, "inconnu", "").is_none());
+        assert!(vignette(None, "inconnu", "", None).is_none());
         assert!(Image::lire(b"pas un png").is_none());
-        // vieux skin sans transparence : le chapeau devient vide, et ne l'est plus qu'une fois
-        let vieux = Image { largeur: 64, hauteur: 32, pixels: vec![[9, 9, 9, 255]; 64 * 32] }.png().unwrap();
-        let propre = sans_chapeau_plein(&vieux).unwrap();
-        let i = Image::lire(&propre).unwrap();
-        assert_eq!((i.pixels[40][3], i.pixels[8][3], i.pixels[64 * 16 + 40][3]), (0, 255, 255));
-        assert!(sans_chapeau_plein(&propre).is_none());
+        // vieux skin sans transparence : le chapeau disparaît, la jambe gauche est la droite retournée
+        let mut vieux = Image { largeur: 64, hauteur: 32, pixels: vec![[9, 9, 9, 255]; 64 * 32] };
+        vieux.pixels[20 * 64 + 4] = [200, 0, 0, 255];
+        let i = Image::lire(&moderniser(&vieux.png().unwrap()).unwrap()).unwrap();
+        assert_eq!((i.largeur, i.hauteur), (64, 64));
+        assert_eq!((i.pixels[40][3], i.pixels[8][3]), (0, 255));
+        assert_eq!(i.pixels[52 * 64 + 23], [200, 0, 0, 255]);
+        assert!(moderniser(&i.png().unwrap()).is_none());
     }
 }

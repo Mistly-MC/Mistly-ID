@@ -141,6 +141,8 @@ pub fn routes(etat: Arc<Etat>) -> Router {
         .route("/account/premium/remove", post(pages::retirer_premium))
         .route("/account/skin/{pseudo}", get(pages::skin))
         .route("/account/preview/{pseudo}/{id}", get(pages::apercu))
+        .route("/account/companion", post(pages::minime))
+        .route("/account/review", post(pages::avis))
         .route("/account/dashboard/signout", post(pages::deconnecter_panel))
         .route("/account/minecraft/add", post(pages::ajouter_pseudo))
         .route("/account/minecraft/remove", post(pages::retirer_pseudo))

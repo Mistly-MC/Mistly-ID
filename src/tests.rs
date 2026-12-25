@@ -928,6 +928,30 @@ async fn page_du_compte() {
         let (_, h, _) = envoyer(&etat, get(chemin, Some(&cookie))).await;
         assert!(h[header::CACHE_CONTROL].to_str().unwrap().starts_with(cache), "{chemin}");
     }
+    // les téléchargements des trois systèmes, et chaque fenêtre ouverte par un bouton existe
+    let (_, _, page) = envoyer(&etat, get("/", Some(&cookie))).await;
+    for systeme in ["setup", "macos", "linux"] {
+        assert!(page.contains(&format!("/download/{systeme}\"")), "{systeme}");
+    }
+    let fenetres: std::collections::HashSet<&str> = page.split("popovertarget=\"").skip(1).filter_map(|p| p.split('"').next()).collect();
+    assert!(["p-sortir", "p-nom", "p-utilisateur", "p-supprimer", "p-mc-Lea_hl", "p-lien-discord"].iter().all(|f| fenetres.contains(f)));
+    for f in fenetres {
+        assert_eq!(page.matches(&format!("id=\"{f}\" popover=\"auto\"")).count(), 1, "{f}");
+    }
+    // mistly.cc ne répond pas : on ne sait pas si l'avis est donné, on ne le demande pas
+    assert!(!page.contains("p-avis"));
+    for (chemin, corps, vers) in [
+        ("/account/review", "note=9", "/?msg=review_rating"),
+        ("/account/review", "avis=Bien", "/?msg=review_rating"),
+        ("/account/review", "note=5&avis=Bien", "/?msg=review_failed"),
+        ("/account/companion", "mc=Notch&cote=left&skin=", "/"),
+        ("/account/companion", "mc=Lea_hl&cote=left&skin=a%2Fb", "/?mc=Lea_hl&msg=companion_unknown#c-minime"),
+        ("/account/companion", "mc=Lea_hl&cote=left&skin=", "/?mc=Lea_hl&msg=outfit_failed#c-minime"),
+    ] {
+        assert_eq!(envoyer(&etat, post(chemin, &format!("csrf=faux&{corps}"), Some(&cookie), Some(URL))).await.0, StatusCode::FORBIDDEN);
+        let (_, h, _) = envoyer(&etat, post(chemin, &format!("csrf={csrf}&{corps}"), Some(&cookie), Some(URL))).await;
+        assert_eq!(lieu(&h), vers, "{chemin} {corps}");
+    }
     // vignettes : les siennes seulement, en cache privé
     let (s, h, _) = envoyer(&etat, get("/account/preview/Lea_hl/bunny", Some(&cookie))).await;
     assert_eq!((s, h[header::CONTENT_TYPE].to_str().unwrap()), (StatusCode::OK, "image/png"));

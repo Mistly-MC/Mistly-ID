@@ -35,7 +35,7 @@ use crate::stockage::{Compte, MAX_PSEUDOS, Refus};
 
 const ETAPES: u8 = 7;
 /// Longueur maximale d'un avis (la même que mistly.cc).
-const MAX_AVIS: usize = 2_000;
+pub const MAX_AVIS: usize = 2_000;
 
 /// Ce que le joueur a déjà tapé, remis dans le formulaire après une erreur.
 #[derive(Default)]
@@ -213,6 +213,7 @@ pub fn page(
                         p.intro-petit { (t(fr, "Pas encore installé ?", "Not installed yet?")) }
                         div.telechargements {
                             a.bouton.secondaire href={ (SITE) "/download/setup" } { (icone::telecharger()) span { "Windows" } }
+                            a.bouton.secondaire href={ (SITE) "/download/macos" } { (icone::telecharger()) span { "macOS" } }
                             a.bouton.secondaire href={ (SITE) "/download/linux" } { (icone::telecharger()) span { "Linux" } }
                         }
                         div.intro-actions { (retour(6)) button.bouton.suivant type="submit" { span { (t(fr, "Terminer", "Finish")) } (icone::coche()) } }
@@ -373,7 +374,7 @@ pub struct Csrf {
 }
 
 /// L'avis part sur mistly.cc (le tableau de bord de l'équipe), avec un jeton d'accès Mist ID.
-async fn transmettre_avis(etat: &Etat, c: &Compte, note: u8, texte: &str, fr: bool) {
+pub async fn transmettre_avis(etat: &Etat, c: &Compte, note: u8, texte: &str, fr: bool) -> bool {
     let jeton = crate::oauth::jeton_acces(etat, c, "mistly-id");
     let corps =
         json!({ "rating": note, "text": texte, "lang": t(fr, "fr", "en"), "version": "Mist ID" });
@@ -385,7 +386,25 @@ async fn transmettre_avis(etat: &Etat, c: &Compte, note: u8, texte: &str, fr: bo
         .timeout(Duration::from_secs(8))
         .send()
         .await;
-    if !envoi.is_ok_and(|r| r.status().is_success()) {
-        eprintln!("Avis de l'introduction non transmis à mistly.cc");
+    let ok = envoi.is_ok_and(|r| r.status().is_success());
+    if ok {
+        etat.stockage.noter_avis(&c.id);
+    } else {
+        eprintln!("Avis non transmis à mistly.cc");
     }
+    ok
+}
+
+/// Ce joueur a-t-il déjà donné son avis, ici ou dans le launcher ? None : mistly.cc ne répond pas.
+pub async fn avis_donne(etat: &Etat, c: &Compte) -> Option<bool> {
+    if c.avis_donne {
+        return Some(true);
+    }
+    let jeton = crate::oauth::jeton_acces(etat, c, "mistly-id");
+    let r = etat.http.get(format!("{}/api/mistid/feedback", etat.config.site)).bearer_auth(jeton).timeout(Duration::from_secs(4)).send().await.ok()?;
+    let fait = r.json::<serde_json::Value>().await.ok()?["done"].as_bool()?;
+    if fait {
+        etat.stockage.noter_avis(&c.id);
+    }
+    Some(fait)
 }

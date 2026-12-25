@@ -44,9 +44,15 @@ pub struct Skin {
     pub ancien: bool,
 }
 
+/// Quand il a été lu, et le skin (None : ce pseudo n'en a pas).
+type SkinLu = (Instant, Option<Arc<Skin>>);
+
 #[derive(Default)]
 pub struct Cache {
-    skins: Mutex<HashMap<String, (Instant, Arc<Skin>)>>,
+    skins: Mutex<HashMap<String, SkinLu>>,
+    /// le pseudo choisi pour le Minime de chaque compte Minecraft (en minuscules) : son skin est servi
+    /// au titulaire du compte
+    familiers: Mutex<HashMap<String, String>>,
     /// les vignettes de la garde-robe
     pub apercus: crate::apercu::Cache,
 }
@@ -64,8 +70,27 @@ fn dimensions_png(o: &[u8]) -> Option<(u32, u32)> {
     Some((u32::from_be_bytes(o[16..20].try_into().ok()?), u32::from_be_bytes(o[20..24].try_into().ok()?)))
 }
 
-/// Le skin de `pseudo`, depuis mistly.cc (gardé 10 minutes).
+/// Un compte sans skin (hors ligne le plus souvent) porte celui de Steve, comme dans le jeu.
+const SANS_SKIN: &str = "MHF_Steve";
+
+/// Ce compte peut-il voir le skin de `pseudo` ? Les siens, et ceux de ses Minimes.
+pub fn skin_permis(etat: &Etat, c: &Compte, pseudo: &str) -> bool {
+    let comptes = comptes_minecraft(c);
+    let familiers = etat.profil.familiers.lock().unwrap();
+    comptes.iter().any(|(p, _)| p == pseudo || familiers.get(&p.to_ascii_lowercase()).is_some_and(|f| f == pseudo))
+}
+
+/// Le skin à montrer pour `pseudo` : le sien, sinon celui par défaut. None : mistly.cc injoignable.
 pub async fn skin(etat: &Etat, pseudo: &str) -> Option<Arc<Skin>> {
+    match skin_exact(etat, pseudo).await? {
+        Some(s) => Some(s),
+        None => skin_exact(etat, SANS_SKIN).await?,
+    }
+}
+
+/// Le skin de `pseudo`, depuis mistly.cc (gardé 10 minutes). `Some(None)` : il n'en a pas ; None :
+/// mistly.cc injoignable.
+pub async fn skin_exact(etat: &Etat, pseudo: &str) -> Option<Option<Arc<Skin>>> {
     let cle = pseudo.to_ascii_lowercase();
     if let Some((quand, s)) = etat.profil.skins.lock().unwrap().get(&cle)
         && quand.elapsed() < DUREE_CACHE
@@ -74,6 +99,10 @@ pub async fn skin(etat: &Etat, pseudo: &str) -> Option<Arc<Skin>> {
     }
     let site = &etat.config.site;
     let r = etat.http.get(format!("{site}/skin/{pseudo}")).timeout(Duration::from_secs(6)).send().await.ok()?;
+    if r.status() == reqwest::StatusCode::NOT_FOUND {
+        garder(etat, cle, None);
+        return Some(None);
+    }
     if !r.status().is_success() {
         return None;
     }
@@ -90,8 +119,14 @@ pub async fn skin(etat: &Etat, pseudo: &str) -> Option<Arc<Skin>> {
         Ok(r) if r.status().is_success() => r.json::<Value>().await.ok().and_then(|v| v["slim"].as_bool()).unwrap_or(false),
         _ => false,
     };
-    let png = ancien.then(|| crate::apercu::sans_chapeau_plein(&png)).flatten().unwrap_or_else(|| png.to_vec());
-    let s = Arc::new(Skin { png, fin, ancien });
+    let moderne = ancien.then(|| crate::apercu::moderniser(&png)).flatten();
+    let ancien = ancien && moderne.is_none();
+    let s = Arc::new(Skin { png: moderne.unwrap_or_else(|| png.to_vec()), fin, ancien });
+    garder(etat, cle, Some(s.clone()));
+    Some(Some(s))
+}
+
+fn garder(etat: &Etat, cle: String, s: Option<Arc<Skin>>) {
     let mut cache = etat.profil.skins.lock().unwrap();
     if cache.len() >= MAX_CACHE {
         cache.retain(|_, (q, _)| q.elapsed() < DUREE_CACHE);
@@ -99,8 +134,7 @@ pub async fn skin(etat: &Etat, pseudo: &str) -> Option<Arc<Skin>> {
             cache.clear();
         }
     }
-    cache.insert(cle, (Instant::now(), s.clone()));
-    Some(s)
+    cache.insert(cle, (Instant::now(), s));
 }
 
 // ───────────── Cosmétiques ─────────────
@@ -116,6 +150,8 @@ pub struct Cosmetique {
     pub desactive: bool,
     /// Couleur choisie (ailes) ou épaule (Minime), sinon vide
     pub option: String,
+    /// Pseudo dont le Minime prend le skin, sinon vide (celui du joueur)
+    pub skin: String,
 }
 
 /// Les cosmétiques Mistly du compte Minecraft `pseudo` de ce Mist ID. `None` : mistly.cc
@@ -133,6 +169,18 @@ pub async fn cosmetiques(etat: &Etat, c: &Compte, pseudo: &str) -> Option<Vec<Co
     let tenue = &v["outfit"];
     let equipes: HashSet<&str> = ["cosmetic", "hat", "wings", "pet"].iter().filter_map(|k| tenue[*k].as_str()).filter(|s| !s.is_empty()).collect();
     let texte = |x: &Value, max: usize| x.as_str().map(|s| crate::outils::nettoyer(s, max)).unwrap_or_default();
+    let familier = tenue["petSkin"].as_str().filter(|p| crate::outils::pseudo_valide(p)).unwrap_or("");
+    {
+        let mut f = etat.profil.familiers.lock().unwrap();
+        if familier.is_empty() {
+            f.remove(&pseudo.to_ascii_lowercase());
+        } else {
+            if f.len() >= MAX_CACHE {
+                f.clear();
+            }
+            f.insert(pseudo.to_ascii_lowercase(), familier.to_string());
+        }
+    }
     Some(
         v["catalogue"]
             .as_array()?
@@ -152,6 +200,7 @@ pub async fn cosmetiques(etat: &Etat, c: &Compte, pseudo: &str) -> Option<Vec<Co
                         Some("pet") => texte(&tenue["petSide"], 8),
                         _ => String::new(),
                     },
+                    skin: if x["place"] == "pet" { familier.to_string() } else { String::new() },
                 })
             })
             .collect(),
@@ -162,8 +211,17 @@ pub async fn cosmetiques(etat: &Etat, c: &Compte, pseudo: &str) -> Option<Vec<Co
 /// vérifie que le compte est à ce Mist ID et qu'il a le droit de le porter). Le launcher et le jeu
 /// reprennent la tenue du site, la plus récente gagne.
 pub async fn equiper(etat: &Etat, c: &Compte, pseudo: &str, id: &str, porter: bool) -> bool {
+    envoyer_tenue(etat, c, serde_json::json!({ "name": pseudo, "id": id, "equip": porter })).await
+}
+
+/// Porte le Minime, sur l'épaule `cote` (`left` ou `right`), avec le skin de `skin` (vide : celui du
+/// joueur).
+pub async fn regler_minime(etat: &Etat, c: &Compte, pseudo: &str, cote: &str, skin: &str) -> bool {
+    envoyer_tenue(etat, c, serde_json::json!({ "name": pseudo, "id": "minime", "equip": true, "petSide": cote, "petSkin": skin })).await
+}
+
+async fn envoyer_tenue(etat: &Etat, c: &Compte, corps: Value) -> bool {
     let jeton = crate::oauth::jeton_acces(etat, c, "mistly-id");
-    let corps = serde_json::json!({ "name": pseudo, "id": id, "equip": porter });
     let r = etat.http.post(format!("{}/api/mistid/outfit", etat.config.site)).bearer_auth(jeton).json(&corps).timeout(Duration::from_secs(8)).send().await;
     r.is_ok_and(|r| r.status().is_success())
 }

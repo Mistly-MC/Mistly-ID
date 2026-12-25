@@ -194,6 +194,9 @@ pub mod icone {
     pub fn reglages() -> Markup {
         trait_(r#"<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/>"#)
     }
+    pub fn chevron() -> Markup {
+        trait_(r#"<path d="M7 10l5 5 5-5"/>"#)
+    }
     pub fn sortie() -> Markup {
         trait_(r#"<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 17l5-5-5-5M15 12H4"/>"#)
     }
@@ -469,6 +472,11 @@ pub(crate) fn message(fr: bool, code: &str) -> Option<(bool, &'static str)> {
             },
         ),
         "site_out" => (true, t(fr, "mistly.cc est déconnecté.", "mistly.cc is signed out.")),
+        "companion" => (true, t(fr, "Minime réglé : le launcher et le jeu le reprennent dans quelques minutes.", "Minime updated: the launcher and the game pick it up within a few minutes.")),
+        "companion_unknown" => (false, t(fr, "Aucun joueur Minecraft avec ce pseudo n'a de skin.", "No Minecraft player with that username has a skin.")),
+        "review_sent" => (true, t(fr, "Merci ! L'équipe a reçu ton avis.", "Thank you! The team got your review.")),
+        "review_rating" => (false, t(fr, "Choisis une note de 1 à 5 étoiles.", "Pick a rating from 1 to 5 stars.")),
+        "review_failed" => (false, t(fr, "Ton avis n'est pas parti : réessaie dans un moment.", "Your review wasn't sent: try again in a moment.")),
         "dashboard_out" => (true, t(fr, "Mistly Admin est déconnecté.", "Mistly Admin is signed out.")),
         "site_fail" => (false, t(fr, "mistly.cc ne répond pas : réessaie dans un moment.", "mistly.cc isn't answering: try again in a moment.")),
         "syncing" => (true, t(fr, "Synchronisation avec ton launcher…", "Syncing with your launcher…")),
@@ -987,10 +995,7 @@ pub async fn skin(
     let Some(s) = connecte(&etat, &entetes) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    if !profil::comptes_minecraft(&s.compte)
-        .iter()
-        .any(|(p, _)| *p == pseudo)
-    {
+    if !profil::skin_permis(&etat, &s.compte, &pseudo) {
         return StatusCode::NOT_FOUND.into_response();
     }
     match profil::skin(&etat, &pseudo).await {
@@ -1003,6 +1008,8 @@ pub async fn skin(
 pub struct Apercu {
     /// la couleur des ailes, ou l'épaule du Minime
     o: Option<String>,
+    /// le pseudo dont le Minime prend le skin
+    s: Option<String>,
 }
 
 /// `GET /account/preview/{pseudo}/{id}` : la vignette d'un cosmétique, porté par un compte Minecraft
@@ -1016,8 +1023,13 @@ pub async fn apercu(State(etat): State<Arc<Etat>>, Path((pseudo, id)): Path<(Str
     }
     // liste fermée : une option inconnue ne remplit pas le cache
     let option = q.o.filter(|o| crate::tenue::option_connue(&id, o)).unwrap_or_default();
+    let choisi = q.s.filter(|p| id == "minime" && profil::skin_permis(&etat, &s.compte, p));
+    let familier = match &choisi {
+        Some(p) => profil::skin_exact(&etat, p).await.flatten().map(|sk| (p.as_str(), sk)),
+        None => None,
+    };
     let skin = profil::skin(&etat, &pseudo).await;
-    match etat.profil.apercus.vignette(&pseudo, skin, &id, &option).await {
+    match etat.profil.apercus.vignette(&pseudo, skin, &id, &option, familier).await {
         Some(png) => ([(header::CONTENT_TYPE, "image/png")], png.to_vec()).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
@@ -1048,6 +1060,67 @@ pub async fn cosmetique(State(etat): State<Arc<Etat>>, entetes: HeaderMap, Form(
     // `id` : lettres, chiffres et `_` (vérifié plus haut) ; la page revient sur sa vignette
     let vue = if f.porter == "1" && crate::tenue::dans_le_dos(&f.id) { "&view=back" } else { "" };
     redirection(&format!("/?mc={pseudo}&msg={}{vue}#c-{}", if ok { "outfit" } else { "outfit_failed" }, f.id))
+}
+
+#[derive(Deserialize)]
+pub struct Minime {
+    csrf: String,
+    mc: String,
+    cote: String,
+    #[serde(default)]
+    skin: String,
+}
+
+/// `POST /account/companion` : l'épaule et le skin du Minime (mistly.cc garde la tenue, le launcher et
+/// le jeu la reprennent).
+pub async fn minime(State(etat): State<Arc<Etat>>, entetes: HeaderMap, Form(f): Form<Minime>) -> Response {
+    let Some(s) = formulaire_ok(&etat, &entetes, &f.csrf) else {
+        return refuse(francais(&entetes));
+    };
+    if !etat.debit.compter(Sorte::Page, &adresse(&entetes)) {
+        return redirection("/");
+    }
+    let Some((pseudo, _)) = profil::comptes_minecraft(&s.compte).into_iter().find(|(p, _)| *p == f.mc) else {
+        return redirection("/");
+    };
+    let vers = |code: &str| redirection(&format!("/?mc={pseudo}&msg={code}#c-minime"));
+    let cote = if f.cote == "left" { "left" } else { "right" };
+    // son propre pseudo : le Minime suit alors son skin
+    let skin = Some(f.skin.trim()).filter(|p| !p.eq_ignore_ascii_case(&pseudo)).unwrap_or("");
+    if !skin.is_empty() {
+        if !crate::outils::pseudo_valide(skin) {
+            return vers("companion_unknown");
+        }
+        match profil::skin_exact(&etat, skin).await {
+            Some(Some(_)) => {}
+            Some(None) => return vers("companion_unknown"),
+            None => return vers("outfit_failed"),
+        }
+    }
+    let ok = profil::regler_minime(&etat, &s.compte, &pseudo, cote, skin).await;
+    vers(if ok { "companion" } else { "outfit_failed" })
+}
+
+#[derive(Deserialize)]
+pub struct Avis {
+    csrf: String,
+    #[serde(default)]
+    note: String,
+    #[serde(default)]
+    avis: String,
+}
+
+/// `POST /account/review` : l'avis du joueur, lu par l'équipe (gardé par mistly.cc).
+pub async fn avis(State(etat): State<Arc<Etat>>, entetes: HeaderMap, Form(f): Form<Avis>) -> Response {
+    let fr = francais(&entetes);
+    let Some(s) = formulaire_ok(&etat, &entetes, &f.csrf) else {
+        return refuse(fr);
+    };
+    let Some(note) = f.note.parse::<u8>().ok().filter(|n| (1..=5).contains(n)) else {
+        return redirection("/?msg=review_rating");
+    };
+    let ok = crate::intro::transmettre_avis(&etat, &s.compte, note, &nettoyer(&f.avis, crate::intro::MAX_AVIS), fr).await;
+    redirection(if ok { "/?msg=review_sent" } else { "/?msg=review_failed" })
 }
 
 pub async fn renommer(
@@ -1297,6 +1370,7 @@ pub async fn exporter(State(etat): State<Arc<Etat>>, entetes: HeaderMap) -> Resp
         "admin": c.admin,
         "dashboard_last_sign_in": c.panel_vu,
         "launcher": c.launcher.as_ref().map(|l| serde_json::json!({ "version": l.version, "os": l.systeme, "seen": l.vu })),
+        "review_given": c.avis_donne,
         "launcher_sync_data": etat.stockage.lire_synchro(&c.id).map(|s| serde_json::json!({ "updated": s.maj, "device": s.appareil, "data": s.donnees })),
     });
     (

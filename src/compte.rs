@@ -13,8 +13,11 @@
 //
 //! La page du compte (`/`, connecté) : à gauche le joueur en 3D devant le paysage, à droite quatre
 //! onglets (garde-robe, comptes Minecraft, connexions, réglages). Aucun script : les onglets sont
-//! des boutons radio, chaque bouton un formulaire avec son jeton anti-CSRF, et les vignettes des
-//! cosmétiques des images dessinées par `apercu.rs`.
+//! des boutons radio, les fenêtres (modifier, confirmer) des `popover` du navigateur, chaque bouton un
+//! formulaire avec son jeton anti-CSRF, et les vignettes des cosmétiques des images dessinées par
+//! `apercu.rs`.
+
+use std::fmt::Write;
 
 use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
@@ -129,6 +132,52 @@ fn petit_bouton(texte: &str) -> Markup {
     html! { button.btn type="submit" { (texte) } }
 }
 
+/// Une fenêtre au milieu de la page, sans script : ouverte par un bouton `popovertarget`, fermée par
+/// « Annuler », la touche Échap ou un clic à côté.
+fn fenetre(id: &str, titre: &str, contenu: Markup) -> Markup {
+    html! {
+        div.fenetre id=(id) popover="auto" role="dialog" aria-labelledby={ (id) "-t" } {
+            h2 id={ (id) "-t" } { (titre) }
+            (contenu)
+        }
+    }
+}
+
+fn annuler(fr: bool, id: &str) -> Markup {
+    html! { button.btn type="button" popovertarget=(id) popovertargetaction="hide" { (t(fr, "Annuler", "Cancel")) } }
+}
+
+/// Une action qui se confirme dans une fenêtre.
+struct Confirmer<'a> {
+    id: &'a str,
+    vers: &'a str,
+    champs: &'a [(&'a str, &'a str)],
+    /// le bouton de la page, et celui qui confirme
+    bouton: &'a str,
+    titre: &'a str,
+    /// ce qui va se passer, en une phrase
+    texte: &'a str,
+}
+
+impl Confirmer<'_> {
+    fn fenetre(&self, fr: bool, csrf: &str) -> Markup {
+        fenetre(self.id, self.titre, html! {
+            p { (self.texte) }
+            div.fenetre-fin {
+                (annuler(fr, self.id))
+                (action(csrf, self.vers, self.champs, html! { button.btn.rouge type="submit" { (self.bouton) } }))
+            }
+        })
+    }
+
+    fn rendre(&self, fr: bool, csrf: &str) -> Markup {
+        html! {
+            button.btn type="button" popovertarget=(self.id) { (self.bouton) }
+            (self.fenetre(fr, csrf))
+        }
+    }
+}
+
 /// Une ligne : une icône, un nom et ce qu'il veut dire, puis l'action.
 fn rangee(icone: Option<Markup>, titre: &str, detail: Markup, fin: Markup) -> Markup {
     html! {
@@ -153,7 +202,10 @@ fn interrupteur(csrf: &str, vers: &str, nom: &str, allume: bool) -> Markup {
 // ───────────── Garde-robe ─────────────
 
 fn vignette(fr: bool, csrf: &str, pseudo: &str, x: &Cosmetique, essaye: bool) -> Markup {
-    let suite = if x.option.is_empty() { String::new() } else { format!("?o={}", encoder(&x.option)) };
+    let mut suite = if x.option.is_empty() { String::new() } else { format!("?o={}", encoder(&x.option)) };
+    if !x.skin.is_empty() {
+        let _ = write!(suite, "{}s={}", if suite.is_empty() { '?' } else { '&' }, x.skin);
+    }
     let image = html! { span.tuile-img { img src={ "/account/preview/" (pseudo) "/" (x.id) (suite) } alt="" width="240" height="240" loading="lazy"; } };
     let ancre = format!("c-{}", x.id);
     html! {
@@ -182,6 +234,58 @@ fn vignette(fr: bool, csrf: &str, pseudo: &str, x: &Cosmetique, essaye: bool) ->
             }
         }
     }
+}
+
+/// Le bouton des réglages du Minime, sur sa carte : son skin et son épaule.
+fn reglage_minime(fr: bool, csrf: &str, pseudo: &str, x: &Cosmetique) -> Markup {
+    let nom = t(fr, "Régler le Minime", "Minime settings");
+    let gauche = x.option == "left";
+    html! {
+        button.btn.engrenage type="button" popovertarget="p-minime" aria-label=(nom) title=(nom) { (icone::reglages()) }
+        (fenetre("p-minime", nom, html! {
+            p { (t(fr, "Le petit joueur assis sur ton épaule. Tes choix arrivent aussi dans le launcher et en jeu.", "The little player sitting on your shoulder. Your choices also reach the launcher and the game.")) }
+            form.fenetre-form method="post" action="/account/companion" {
+                input type="hidden" name="csrf" value=(csrf);
+                input type="hidden" name="mc" value=(pseudo);
+                label.case for="minime-skin" { (t(fr, "Skin de quel joueur ?", "Whose skin?")) }
+                input #minime-skin type="text" name="skin" value=(x.skin) placeholder=(pseudo) maxlength="16" minlength="3" pattern="[A-Za-z0-9_]{3,16}" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="minime-aide";
+                p #minime-aide { (t(fr, "Un pseudo Minecraft. Laisse vide pour qu'il porte ton skin.", "A Minecraft username. Leave it empty to use your own skin.")) }
+                fieldset.segments {
+                    legend.case { (t(fr, "Sur quelle épaule ?", "Which shoulder?")) }
+                    label { input type="radio" name="cote" value="left" checked[gauche]; span { (t(fr, "Gauche", "Left")) } }
+                    label { input type="radio" name="cote" value="right" checked[!gauche]; span { (t(fr, "Droite", "Right")) } }
+                }
+                div.fenetre-fin {
+                    (annuler(fr, "p-minime"))
+                    button.btn.plein type="submit" { (if x.equipe { t(fr, "Enregistrer", "Save") } else { t(fr, "Enregistrer et porter", "Save and wear") }) }
+                }
+            }
+        }))
+    }
+}
+
+/// « Donner mon avis » : des étoiles et un mot, pour l'équipe.
+fn fenetre_avis(fr: bool, csrf: &str) -> Markup {
+    fenetre("p-avis", t(fr, "Ton avis sur Mistly", "Your review of Mistly"), html! {
+        p { (t(fr, "L'équipe lit tous les avis.", "The team reads every review.")) }
+        form.fenetre-form method="post" action="/account/review" {
+            input type="hidden" name="csrf" value=(csrf);
+            fieldset.etoiles {
+                legend.lecteur { (t(fr, "Ta note", "Your rating")) }
+                div.rangee {
+                    @for n in (1..=5u8).rev() {
+                        input type="radio" name="note" value=(n) id={ "n" (n) } required;
+                        label for={ "n" (n) } title=(n) { (icone::etoile()) span.lecteur { (n) "/5" } }
+                    }
+                }
+            }
+            textarea name="avis" rows="4" maxlength=(crate::intro::MAX_AVIS) placeholder=(t(fr, "Ce que tu aimes, ce qui te manque (facultatif)", "What you like, what you miss (optional)")) aria-label=(t(fr, "Ton avis", "Your review")) {}
+            div.fenetre-fin {
+                (annuler(fr, "p-avis"))
+                button.btn.plein type="submit" { (t(fr, "Envoyer", "Send")) }
+            }
+        }
+    })
 }
 
 fn garde_robe(fr: bool, csrf: &str, choisi: Option<&str>, cosmetiques: Option<&[Cosmetique]>, essai: Option<&str>) -> Markup {
@@ -217,7 +321,15 @@ fn garde_robe(fr: bool, csrf: &str, choisi: Option<&str>, cosmetiques: Option<&[
                     @if !ici.is_empty() {
                         section.rayon {
                             h3 { (titre) }
-                            div.tuiles { @for x in ici { (vignette(fr, csrf, pseudo, x, essai == Some(x.id.as_str()))) } }
+                            div.tuiles {
+                                @for x in ici {
+                                    @if x.id == "minime" && x.debloque {
+                                        div.tuile-cadre { (vignette(fr, csrf, pseudo, x, false)) (reglage_minime(fr, csrf, pseudo, x)) }
+                                    } @else {
+                                        (vignette(fr, csrf, pseudo, x, essai == Some(x.id.as_str())))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -234,9 +346,17 @@ pub async fn page(etat: &Etat, fr: bool, s: &Connecte, d: Demande<'_>) -> Respon
     let comptes = profil::comptes_minecraft(c);
     let choisi = d.mc.and_then(|n| comptes.iter().find(|(p, _)| p.eq_ignore_ascii_case(n))).or(comptes.first()).cloned();
     let pseudo = choisi.as_ref().map(|(p, _)| p.as_str());
-    let (skin, cosmetiques) = match pseudo {
-        Some(p) => tokio::join!(profil::skin(etat, p), profil::cosmetiques(etat, c, p)),
-        None => (None, None),
+    let joueur = async {
+        match pseudo {
+            Some(p) => tokio::join!(profil::skin(etat, p), profil::cosmetiques(etat, c, p)),
+            None => (None, None),
+        }
+    };
+    let ((skin, cosmetiques), avis_donne) = tokio::join!(joueur, crate::intro::avis_donne(etat, c));
+    // le Minime dans le skin d'un autre joueur
+    let familier = match cosmetiques.iter().flatten().find(|x| x.equipe && !x.skin.is_empty()) {
+        Some(x) => profil::skin_exact(etat, &x.skin).await.flatten().map(|sk| (url_skin(&x.skin), sk.fin)),
+        None => None,
     };
     // l'essai : un cosmétique du catalogue, à la place de celui porté au même endroit
     let essai = d.essai.and_then(|id| cosmetiques.iter().flatten().find(|x| x.id == id && !x.desactive && !x.equipe));
@@ -255,7 +375,8 @@ pub async fn page(etat: &Etat, fr: bool, s: &Connecte, d: Demande<'_>) -> Respon
                 @match (pseudo, &skin) {
                     (Some(p), Some(sk)) => {
                         @let url = url_skin(p);
-                        @let tenue: Vec<Markup> = portes.iter().filter_map(|x| crate::tenue::porte(&x.id, &x.option, (&url, sk.fin))).collect();
+                        @let sien = familier.as_ref().map_or((url.as_str(), sk.fin), |(u, fin)| (u.as_str(), *fin));
+                        @let tenue: Vec<Markup> = portes.iter().filter_map(|x| crate::tenue::porte(&x.id, &x.option, sien)).collect();
                         div.scene3d aria-hidden="true" { (profil::joueur(&url, sk, &tenue)) }
                     }
                     (Some(_), None) => p.scenette-vide { (t(fr, "Ton skin ne répond pas : recharge la page dans un moment.", "Your skin isn't answering: reload the page in a moment.")) },
@@ -268,11 +389,25 @@ pub async fn page(etat: &Etat, fr: bool, s: &Connecte, d: Demande<'_>) -> Respon
                     a.btn href={ "/?mc=" (p) "#c-" (e.id) } { (t(fr, "Arrêter", "Stop")) }
                 }
             }
-            @if !comptes.is_empty() {
-                nav.persos aria-label=(t(fr, "Compte Minecraft affiché", "Minecraft account shown")) {
-                    @for (p, _) in &comptes {
-                        a href={ "/?mc=" (p) } aria-current=[(Some(p.as_str()) == pseudo).then_some("true")] title=(p) { (profil::tete(&url_skin(p))) span { (p) } }
+            // le compte affiché : une liste déroulante dès qu'il y en a plusieurs
+            @if let Some(choisi) = pseudo {
+                @if comptes.len() > 1 {
+                    details.deroule.persos {
+                        summary aria-label=(t(fr, "Changer de compte Minecraft", "Switch Minecraft account")) {
+                            (profil::tete(&url_skin(choisi))) span.perso-nom { (choisi) } (icone::chevron())
+                        }
+                        nav.deroule-liste aria-label=(t(fr, "Tes comptes Minecraft", "Your Minecraft accounts")) {
+                            @for (p, premium) in &comptes {
+                                a href={ "/?mc=" (p) } aria-current=[(p == choisi).then_some("true")] {
+                                    (profil::tete(&url_skin(p)))
+                                    span.perso-nom { (p) small { (if *premium { t(fr, "Compte Microsoft", "Microsoft account") } else { t(fr, "Hors ligne", "Offline") }) } }
+                                    @if p == choisi { (icone::coche()) }
+                                }
+                            }
+                        }
                     }
+                } @else {
+                    div.persos { div.perso-seul { (profil::tete(&url_skin(choisi))) span.perso-nom { (choisi) } } }
                 }
             }
         }
@@ -295,10 +430,15 @@ pub async fn page(etat: &Etat, fr: bool, s: &Connecte, d: Demande<'_>) -> Respon
             body.compte-page {
                 header.barre {
                     a.marque href="/" { img src="/assets/icone.png" alt="" width="28" height="28"; "Mist ID" }
-                    details.menu {
+                    @if avis_donne == Some(false) {
+                        button.btn.donner type="button" popovertarget="p-avis" { (icone::etoile()) span { (t(fr, "Donner mon avis", "Leave a review")) } }
+                        (fenetre_avis(fr, csrf))
+                    }
+                    details.deroule.menu {
                         summary.btn { (icone::telecharger()) span { (t(fr, "Télécharger le launcher", "Get the launcher")) } }
-                        div.menu-liste {
+                        div.deroule-liste {
                             a href={ (SITE) "/download/setup" } { "Windows" }
+                            a href={ (SITE) "/download/macos" } { "macOS" }
                             a href={ (SITE) "/download/linux" } { "Linux" }
                         }
                     }
@@ -307,7 +447,15 @@ pub async fn page(etat: &Etat, fr: bool, s: &Connecte, d: Demande<'_>) -> Respon
                         @match pseudo { Some(p) => (profil::tete(&url_skin(p))), None => {} }
                         div { strong { (c.nom) } span { "@" (c.utilisateur) } }
                     }
-                    (action(csrf, "/logout", &[], html! { button.btn.sortir type="submit" aria-label=(t(fr, "Se déconnecter", "Sign out")) title=(t(fr, "Se déconnecter", "Sign out")) { (icone::sortie()) } }))
+                    button.btn.sortir type="button" popovertarget="p-sortir" aria-label=(t(fr, "Se déconnecter", "Sign out")) title=(t(fr, "Se déconnecter", "Sign out")) { (icone::sortie()) }
+                    (Confirmer {
+                        id: "p-sortir",
+                        vers: "/logout",
+                        champs: &[],
+                        bouton: t(fr, "Se déconnecter", "Sign out"),
+                        titre: t(fr, "Se déconnecter ?", "Sign out?"),
+                        texte: t(fr, "Tu quittes Mist ID sur ce navigateur. Ton launcher reste connecté.", "You leave Mist ID in this browser. Your launcher stays signed in."),
+                    }.fenetre(fr, csrf))
                 }
                 div.plateau {
                     (scene)
@@ -348,18 +496,33 @@ pub async fn page(etat: &Etat, fr: bool, s: &Connecte, d: Demande<'_>) -> Respon
 fn minecraft(fr: bool, s: &Connecte) -> Markup {
     let (c, csrf) = (&s.compte, s.csrf.as_str());
     let retirer = t(fr, "Retirer", "Remove");
+    let question = |p: &str| if fr { format!("Retirer {p} ?") } else { format!("Remove {p}?") };
     html! {
         p.intro-vue { (t(fr, "Les comptes avec lesquels tu joues. Chacun a sa propre tenue.", "The accounts you play with. Each one has its own outfit.")) }
         div.groupe {
             @for p in &c.premium {
                 (rangee(Some(profil::tete(&url_skin(&p.nom))), &p.nom,
                     html! { span.bon { (icone::coche()) (t(fr, "Compte Microsoft vérifié", "Verified Microsoft account")) } },
-                    action(csrf, "/account/premium/remove", &[("uuid", &p.uuid)], petit_bouton(retirer))))
+                    Confirmer {
+                        id: &format!("p-mc-{}", p.uuid),
+                        vers: "/account/premium/remove",
+                        champs: &[("uuid", &p.uuid)],
+                        bouton: retirer,
+                        titre: &question(&p.nom),
+                        texte: t(fr, "Ce compte quitte ton Mist ID. Pour le remettre, reconnecte-toi avec dans le Mistly Launcher.", "This account leaves your Mist ID. To add it back, sign in with it in the Mistly Launcher."),
+                    }.rendre(fr, csrf)))
             }
             @for p in &c.pseudos {
                 (rangee(Some(profil::tete(&url_skin(p))), p,
                     html! { (t(fr, "Pseudo hors ligne, réservé à ton Mist ID", "Offline username, reserved for your Mist ID")) },
-                    action(csrf, "/account/minecraft/remove", &[("pseudo", p)], petit_bouton(retirer))))
+                    Confirmer {
+                        id: &format!("p-mc-{p}"),
+                        vers: "/account/minecraft/remove",
+                        champs: &[("pseudo", p)],
+                        bouton: retirer,
+                        titre: &question(p),
+                        texte: t(fr, "Ce pseudo n'est plus réservé : un autre joueur pourra le prendre.", "This username is no longer reserved: another player can take it."),
+                    }.rendre(fr, csrf)))
             }
             @if c.premium.is_empty() && c.pseudos.is_empty() { p.rien { (t(fr, "Aucun compte pour l'instant.", "No account yet.")) } }
         }
@@ -404,7 +567,18 @@ fn connexions(etat: &Etat, fr: bool, s: &Connecte) -> Markup {
                         Some(match f { Fournisseur::Google => icone::google(), Fournisseur::Discord => html! { span.discord { (icone::discord()) } } }),
                         f.nom(),
                         html! { @if lie { span.bon { (icone::coche()) (t(fr, "Lié", "Linked")) } } @else { (t(fr, "Ajoute-le pour ne jamais perdre ton compte", "Add it so you never lose your account")) } },
-                        action(csrf, &format!("/account/{}/{}", if lie { "unlink" } else { "link" }, f.code()), &[], petit_bouton(if lie { t(fr, "Retirer", "Remove") } else { t(fr, "Lier", "Link") })),
+                        if lie {
+                            Confirmer {
+                                id: &format!("p-lien-{}", f.code()),
+                                vers: &format!("/account/unlink/{}", f.code()),
+                                champs: &[],
+                                bouton: t(fr, "Retirer", "Remove"),
+                                titre: &if fr { format!("Retirer {} ?", f.nom()) } else { format!("Remove {}?", f.nom()) },
+                                texte: &if fr { format!("Tu ne pourras plus te connecter à Mist ID avec {}.", f.nom()) } else { format!("You will no longer be able to sign in to Mist ID with {}.", f.nom()) },
+                            }.rendre(fr, csrf)
+                        } else {
+                            action(csrf, &format!("/account/link/{}", f.code()), &[], petit_bouton(t(fr, "Lier", "Link")))
+                        },
                     ))
                 }
             }
@@ -418,10 +592,24 @@ fn connexions(etat: &Etat, fr: bool, s: &Connecte) -> Markup {
                         @if let Some(l) = &c.launcher { ", " (t(fr, "version ", "version ")) (l.version) (t(fr, " sur ", " on ")) (l.systeme) }
                     } @else { (t(fr, "Pas connecté", "Not signed in")) }
                 },
-                html! { @if launchers > 0 { (action(csrf, "/account/signout-everywhere", &[], petit_bouton(deconnecter))) } }))
+                html! { @if launchers > 0 { (Confirmer {
+                    id: "p-launcher",
+                    vers: "/account/signout-everywhere",
+                    champs: &[],
+                    bouton: deconnecter,
+                    titre: t(fr, "Déconnecter Mistly partout ?", "Sign out of Mistly everywhere?"),
+                    texte: t(fr, "Le launcher se déconnecte sur tous tes appareils, et tes autres navigateurs aussi. Tu restes connecté ici.", "The launcher signs out on all your devices, and so do your other browsers. You stay signed in here."),
+                }.rendre(fr, csrf)) } }))
             (rangee(Some(logo_mistly()), "mistly.cc",
                 html! { @if c.site_vu > 0 { (t(fr, "Signalements de bugs, connecté ", "Bug reports, signed in ")) (il_y_a(fr, c.site_vu)) } @else { (t(fr, "Ton skin et tes cosmétiques", "Your skin and cosmetics")) } },
-                html! { @if c.site_vu > 0 { (action(csrf, "/account/site/signout", &[], petit_bouton(deconnecter))) } }))
+                html! { @if c.site_vu > 0 { (Confirmer {
+                    id: "p-site",
+                    vers: "/account/site/signout",
+                    champs: &[],
+                    bouton: deconnecter,
+                    titre: t(fr, "Déconnecter mistly.cc ?", "Sign out of mistly.cc?"),
+                    texte: t(fr, "Tu devras te reconnecter pour signaler un bug sur le site.", "You will need to sign in again to report a bug on the website."),
+                }.rendre(fr, csrf)) } }))
             // le tableau de bord de l'équipe : seulement pour qui peut l'ouvrir. Son adresse est
             // secrète, elle n'est pas écrite ici.
             @if etat.panel.actif() && crate::admin::est_admin(etat, c) {
@@ -433,7 +621,14 @@ fn connexions(etat: &Etat, fr: bool, s: &Connecte) -> Markup {
                         @else if c.panel_vu > 0 { (t(fr, "dernière connexion ", "last sign-in ")) (il_y_a(fr, c.panel_vu)) }
                         @else { (t(fr, "jamais ouvert", "never opened")) }
                     },
-                    html! { @if ouvert { (action(csrf, "/account/dashboard/signout", &[], petit_bouton(deconnecter))) } }))
+                    html! { @if ouvert { (Confirmer {
+                    id: "p-panel",
+                    vers: "/account/dashboard/signout",
+                    champs: &[],
+                    bouton: deconnecter,
+                    titre: t(fr, "Déconnecter Mistly Admin ?", "Sign out of Mistly Admin?"),
+                    texte: t(fr, "Le tableau de bord de l'équipe se ferme sur tous tes appareils.", "The team dashboard closes on all your devices."),
+                }.rendre(fr, csrf)) } }))
             }
         }
     }
@@ -441,15 +636,21 @@ fn connexions(etat: &Etat, fr: bool, s: &Connecte) -> Markup {
 
 // ───────────── Réglages ─────────────
 
-/// Une ligne qui s'ouvre pour modifier sa valeur (`<details>`, sans script).
-fn modifiable(fr: bool, titre: &str, valeur: &str, contenu: Markup) -> Markup {
+/// Une ligne dont la valeur se modifie dans une fenêtre.
+fn modifiable(fr: bool, id: &str, titre: &str, valeur: &str, contenu: Markup) -> Markup {
+    rangee(None, titre, html! { (valeur) }, html! {
+        button.btn type="button" popovertarget=(id) { (t(fr, "Modifier", "Change")) }
+        (fenetre(id, titre, contenu))
+    })
+}
+
+/// Le formulaire d'une valeur, dans sa fenêtre.
+fn changer(fr: bool, csrf: &str, id: &str, vers: &str, champs: Markup) -> Markup {
     html! {
-        details.rangee-ouvre {
-            summary.rangee {
-                div.rangee-txt { strong { (titre) } span { (valeur) } }
-                div.rangee-fin { span.btn { span.ferme { (t(fr, "Modifier", "Change")) } span.ouvert { (t(fr, "Annuler", "Cancel")) } } }
-            }
-            div.rangee-corps { (contenu) }
+        form.fenetre-form method="post" action=(vers) {
+            input type="hidden" name="csrf" value=(csrf);
+            (champs)
+            div.fenetre-fin { (annuler(fr, id)) button.btn.plein type="submit" { (t(fr, "Enregistrer", "Save")) } }
         }
     }
 }
@@ -457,30 +658,24 @@ fn modifiable(fr: bool, titre: &str, valeur: &str, contenu: Markup) -> Markup {
 fn reglages(etat: &Etat, fr: bool, s: &Connecte) -> Markup {
     let (c, csrf) = (&s.compte, s.csrf.as_str());
     let synchro = c.synchro.then(|| etat.stockage.lire_synchro(&c.id)).flatten();
-    let enregistrer = t(fr, "Enregistrer", "Save");
     // jours avant le prochain changement de nom d'utilisateur (le premier est libre)
     let attente = (c.utilisateur_change != 0).then(|| (c.utilisateur_change + DELAI_UTILISATEUR).saturating_sub(maintenant())).filter(|r| *r > 0).map(|r| r.div_ceil(86_400));
     let (nom, utilisateur) = (t(fr, "Nom affiché", "Display name"), t(fr, "Nom d'utilisateur", "Username"));
     html! {
         h3 { (t(fr, "Ton profil", "Your profile")) }
         div.groupe {
-            (modifiable(fr, nom, &c.nom, html! {
-                form.saisie method="post" action="/account/name" {
-                    input type="hidden" name="csrf" value=(csrf);
-                    input type="text" name="nom" value=(c.nom) maxlength="32" minlength="2" required aria-label=(nom);
-                    button.btn.plein type="submit" { (enregistrer) }
-                }
-            }))
-            (modifiable(fr, utilisateur, &format!("@{}", c.utilisateur), html! {
+            (modifiable(fr, "p-nom", nom, &c.nom, changer(fr, csrf, "p-nom", "/account/name", html! {
+                input type="text" name="nom" value=(c.nom) maxlength="32" minlength="2" required autofocus aria-label=(nom);
+            })))
+            (modifiable(fr, "p-utilisateur", utilisateur, &format!("@{}", c.utilisateur), html! {
                 @if let Some(j) = attente {
                     p { (t(fr, "Tu pourras le changer dans ", "You can change it again in ")) (j) (t(fr, " jour(s).", " day(s).")) }
+                    div.fenetre-fin { button.btn.plein type="button" popovertarget="p-utilisateur" popovertargetaction="hide" { "OK" } }
                 } @else {
-                    form.saisie method="post" action="/account/username" {
-                        input type="hidden" name="csrf" value=(csrf);
-                        input type="text" name="utilisateur" value=(c.utilisateur) maxlength="20" minlength="3" pattern="[a-z0-9_.]{3,20}" required spellcheck="false" autocapitalize="off" aria-label=(utilisateur);
-                        button.btn.plein type="submit" { (enregistrer) }
-                    }
                     p { (t(fr, "3 à 20 caractères : lettres minuscules, chiffres, _ et point. Un changement tous les 7 jours.", "3 to 20 characters: lowercase letters, digits, _ and dot. One change every 7 days.")) }
+                    (changer(fr, csrf, "p-utilisateur", "/account/username", html! {
+                        input type="text" name="utilisateur" value=(c.utilisateur) maxlength="20" minlength="3" pattern="[a-z0-9_.]{3,20}" required autofocus spellcheck="false" autocapitalize="off" aria-label=(utilisateur);
+                    }))
                 }
             }))
             (rangee(None, t(fr, "Numéro de ton Mist ID", "Your Mist ID number"),
@@ -499,29 +694,34 @@ fn reglages(etat: &Etat, fr: bool, s: &Connecte) -> Markup {
                 },
                 html! {
                     @if c.synchro { (action(csrf, "/account/sync-now", &[], petit_bouton(t(fr, "Synchroniser", "Sync now")))) }
-                    (interrupteur(csrf, "/account/sync", t(fr, "Synchroniser mes réglages", "Sync my settings"), c.synchro))
+                    @if c.synchro {
+                        // la copie en ligne est effacée : à confirmer
+                        button.inter type="button" role="switch" aria-checked="true" popovertarget="p-synchro" aria-label=(t(fr, "Synchroniser mes réglages", "Sync my settings")) { i {} }
+                        (Confirmer {
+                            id: "p-synchro",
+                            vers: "/account/sync",
+                            champs: &[("valeur", "0")],
+                            bouton: t(fr, "Arrêter", "Turn off"),
+                            titre: t(fr, "Arrêter la synchronisation ?", "Turn off sync?"),
+                            texte: t(fr, "La copie de tes réglages et profils gardée avec ton Mist ID est effacée. Rien ne change sur tes PC.", "The copy of your settings and profiles kept with your Mist ID is erased. Nothing changes on your PCs."),
+                        }.fenetre(fr, csrf))
+                    } @else {
+                        (interrupteur(csrf, "/account/sync", t(fr, "Synchroniser mes réglages", "Sync my settings"), false))
+                    }
                 }))
             @if let Some(sy) = &synchro {
                 @let r = &sy.donnees["reglages"];
                 @let langue = r["langue"].as_str().unwrap_or("");
                 @let theme = r["theme"].as_i64().unwrap_or(1);
                 @let profils = sy.donnees["profils"].as_array().map_or(0, |l| l.len());
-                (modifiable(fr, t(fr, "Langue", "Language"), LANGUES.iter().find(|(l, _)| *l == langue).map_or("English", |(_, n)| *n), html! {
-                    form.saisie method="post" action="/account/launcher" {
-                        input type="hidden" name="csrf" value=(csrf);
-                        input type="hidden" name="cle" value="langue";
-                        select name="valeur" aria-label=(t(fr, "Langue", "Language")) { @for (code, nom) in LANGUES { option value=(code) selected[code == langue] { (nom) } } }
-                        button.btn.plein type="submit" { (enregistrer) }
-                    }
-                }))
-                (modifiable(fr, t(fr, "Thème", "Theme"), usize::try_from(theme).ok().and_then(|i| THEMES.get(i)).map_or("", |th| t(fr, th.0, th.1)), html! {
-                    form.saisie method="post" action="/account/launcher" {
-                        input type="hidden" name="csrf" value=(csrf);
-                        input type="hidden" name="cle" value="theme";
-                        select name="valeur" aria-label=(t(fr, "Thème", "Theme")) { @for (i, th) in THEMES.iter().enumerate() { option value=(i) selected[i as i64 == theme] { (t(fr, th.0, th.1)) } } }
-                        button.btn.plein type="submit" { (enregistrer) }
-                    }
-                }))
+                (modifiable(fr, "p-langue", t(fr, "Langue", "Language"), LANGUES.iter().find(|(l, _)| *l == langue).map_or("English", |(_, n)| *n), changer(fr, csrf, "p-langue", "/account/launcher", html! {
+                    input type="hidden" name="cle" value="langue";
+                    select name="valeur" aria-label=(t(fr, "Langue", "Language")) { @for (code, nom) in LANGUES { option value=(code) selected[code == langue] { (nom) } } }
+                })))
+                (modifiable(fr, "p-theme", t(fr, "Thème", "Theme"), usize::try_from(theme).ok().and_then(|i| THEMES.get(i)).map_or("", |th| t(fr, th.0, th.1)), changer(fr, csrf, "p-theme", "/account/launcher", html! {
+                    input type="hidden" name="cle" value="theme";
+                    select name="valeur" aria-label=(t(fr, "Thème", "Theme")) { @for (i, th) in THEMES.iter().enumerate() { option value=(i) selected[i as i64 == theme] { (t(fr, th.0, th.1)) } } }
+                })))
                 (rangee(None, t(fr, "Profils sauvegardés", "Saved profiles"), html! { (t(fr, "Tes profils de jeu, gardés avec ton Mist ID", "Your game profiles, kept with your Mist ID")) }, html! { span.nombre { (profils) } }))
             }
             (rangee(None, t(fr, "Partager des statistiques anonymes", "Share anonymous statistics"),
@@ -533,19 +733,21 @@ fn reglages(etat: &Etat, fr: bool, s: &Connecte) -> Markup {
             (rangee(None, t(fr, "Télécharger mes données", "Download my data"),
                 html! { (t(fr, "Un fichier avec tout ce que ton Mist ID contient", "One file with everything your Mist ID holds")) },
                 html! { a.btn href="/account/export" { (t(fr, "Télécharger", "Download")) } }))
-            details.rangee-ouvre.danger {
-                summary.rangee {
-                    div.rangee-txt { strong { (t(fr, "Supprimer mon Mist ID", "Delete my Mist ID")) } span { (t(fr, "Efface ton compte pour toujours", "Erases your account for good")) } }
-                    div.rangee-fin { span.btn { span.ferme { (t(fr, "Supprimer", "Delete")) } span.ouvert { (t(fr, "Annuler", "Cancel")) } } }
-                }
-                div.rangee-corps {
-                    p { (t(fr, "Tape SUPPRIMER pour confirmer. C'est définitif.", "Type DELETE to confirm. This can't be undone.")) }
-                    form.saisie method="post" action="/account/delete" {
-                        input type="hidden" name="csrf" value=(csrf);
-                        input type="text" name="confirmation" required autocomplete="off" aria-label=(t(fr, "Confirmation", "Confirmation"));
-                        button.btn.rouge type="submit" { (t(fr, "Supprimer", "Delete")) }
-                    }
-                }
+            div.danger {
+                (rangee(None, t(fr, "Supprimer mon Mist ID", "Delete my Mist ID"),
+                    html! { (t(fr, "Efface ton compte pour toujours", "Erases your account for good")) },
+                    html! {
+                        button.btn type="button" popovertarget="p-supprimer" { (t(fr, "Supprimer", "Delete")) }
+                        (fenetre("p-supprimer", t(fr, "Supprimer ton Mist ID ?", "Delete your Mist ID?"), html! {
+                            p { (t(fr, "Ton compte, tes pseudos réservés et tes réglages synchronisés sont effacés. C'est définitif. Tape SUPPRIMER pour confirmer.",
+                                      "Your account, reserved usernames and synced settings are erased. This can't be undone. Type DELETE to confirm.")) }
+                            form.fenetre-form method="post" action="/account/delete" {
+                                input type="hidden" name="csrf" value=(csrf);
+                                input type="text" name="confirmation" required autocomplete="off" placeholder=(t(fr, "SUPPRIMER", "DELETE")) aria-label=(t(fr, "Confirmation", "Confirmation"));
+                                div.fenetre-fin { (annuler(fr, "p-supprimer")) button.btn.rouge type="submit" { (t(fr, "Supprimer", "Delete")) } }
+                            }
+                        }))
+                    }))
             }
         }
     }
