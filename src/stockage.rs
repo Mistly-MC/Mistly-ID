@@ -168,6 +168,9 @@ pub struct Compte {
     /// Dernière connexion au tableau de bord de l'équipe (0 : jamais).
     #[serde(default, skip_serializing_if = "nul")]
     pub panel_vu: u64,
+    /// Son avis sur Mistly est donné : la page ne le demande plus.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub avis_donne: bool,
 }
 
 fn nul(n: &u64) -> bool {
@@ -493,6 +496,10 @@ impl Stockage {
         self.modifier_compte(compte, |c| c.admin = admin)
     }
 
+    pub fn noter_avis(&self, compte: &str) {
+        let _ = self.modifier_compte(compte, |c| c.avis_donne = true);
+    }
+
     /// Ce compte vient d'ouvrir le tableau de bord de l'équipe.
     pub fn noter_panel(&self, compte: &str) {
         let _ = self.modifier_compte(compte, |c| c.panel_vu = maintenant());
@@ -653,6 +660,7 @@ impl Stockage {
             site_vu: 0,
             admin: false,
             panel_vu: 0,
+            avis_donne: false,
         };
         *c.lien_mut(f) = Some(id_externe.to_string());
         d.index_liens.insert(cle, c.id.clone());

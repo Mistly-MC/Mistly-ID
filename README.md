@@ -47,7 +47,7 @@ A service **separate** from mistly.cc: its own container, its own secrets, its o
 | `MISTID_DATA_DIR` | `/app/data` in the image. |
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Discord sign-in. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in. |
-| `MISTID_SITE` | `https://mistly.cc` by default. Skins (`/skin`, `/player`) and cosmetics (`/api/mistid/cosmetics`, with a Mist ID access token) of the Minecraft accounts shown on the profile, feedback given in the introduction (`/api/mistid/feedback`) and outfit changed from the profile (`/api/mistid/outfit`). The bug tracker of that site signs in through Mist ID (client `mistly-web`, back to `<MISTID_SITE>/bugs/auth/callback`). |
+| `MISTID_SITE` | `https://mistly.cc` by default. Skins (`/skin`, `/player`) and cosmetics (`/api/mistid/cosmetics`, with a Mist ID access token) of the Minecraft accounts shown on the profile, reviews given in the introduction or from the account page (`/api/mistid/feedback`) and outfit changed from the profile, Minime's skin and shoulder included (`/api/mistid/outfit`). The bug tracker of that site signs in through Mist ID (client `mistly-web`, back to `<MISTID_SITE>/bugs/auth/callback`). |
 | `MISTID_ADMIN_TOKEN` | Optional, 32 characters or more: opens the administration API (`src/admin.rs`). |
 | `MISTID_ADMINS` | The Mist IDs of the owners, separated by commas (a Mist ID is shown on its account page). Owners are always admins of the team dashboard, and only they give or remove the admin role. Without any owner nobody can open the dashboard. |
 | `ADMIN_PASSWORD` | Optional, 12 characters or more: opens the team dashboard. Only here, never on mistly.cc. |

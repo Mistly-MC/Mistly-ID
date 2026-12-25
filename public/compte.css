@@ -1,5 +1,13 @@
 /* La page du compte : le joueur en 3D à gauche, quatre onglets à droite. Aucun script : les onglets
-   sont des boutons radio, le menu et les lignes « Modifier » des <details>. */
+   sont des boutons radio, les menus des <details>, les fenêtres des popover. */
+html{scrollbar-gutter:stable}
+/* barre de défilement : une pilule de brume (Firefox n'en choisit que les couleurs) */
+::-webkit-scrollbar{width:14px;height:14px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{min-height:56px;border:4px solid transparent;border-radius:99px;background:#33415f content-box}
+::-webkit-scrollbar-thumb:hover{background-color:#5b76b3}
+::-webkit-scrollbar-thumb:active{background-color:#8fb0f5}
+@supports not selector(::-webkit-scrollbar){html{scrollbar-color:#33415f transparent}}
 .compte-page{min-height:100vh;font-size:15px;line-height:1.5;background:#000}
 .compte-page h2,.compte-page h3{margin:0;font-weight:600;letter-spacing:-.015em}
 
@@ -10,18 +18,22 @@
 .btn.plein:hover{background:#dfe6f7}
 .btn.rouge{background:var(--bad);color:#180505;font-weight:600}
 .btn.rouge:hover{background:#fca5a5}
-.compte-page :is(.btn,.tuile,.inter,.persos a,.menu-liste a,.pied a,.marque):focus-visible,.compte-page summary:focus-visible .btn,.menu summary:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.compte-page :is(.btn,.tuile,.inter,.deroule summary,.deroule-liste a,.pied a,.marque):focus-visible{outline:2px solid #fff;outline-offset:2px}
 
 /* ── Barre du haut ── */
-.barre{display:flex;align-items:center;gap:8px;height:64px;padding:0 20px}
+.barre{position:sticky;top:0;z-index:20;background:#000;display:flex;align-items:center;gap:8px;height:64px;padding:0 20px}
 .marque{display:flex;align-items:center;gap:10px;margin-right:auto;font-size:17px;font-weight:600;letter-spacing:-.02em;border-radius:8px}
 .marque img,.rangee-ic img{image-rendering:pixelated}
-.menu{position:relative}
-.menu summary{list-style:none}
-.menu summary::-webkit-details-marker{display:none}
-.menu-liste{position:absolute;right:0;top:calc(100% + 6px);z-index:20;min-width:100%;padding:5px;border-radius:11px;background:#1c1c20;box-shadow:0 16px 40px rgb(0 0 0 / .6)}
-.menu-liste a{display:block;padding:9px 11px;border-radius:7px;font-size:14px}
-.menu-liste a:hover{background:#2e2e35}
+.donner .ic{color:#ffd76a;fill:#ffd76a}
+
+/* ── Menus déroulants : <details>, refermés par un clic n'importe où (le fond du résumé) ── */
+.deroule{position:relative}
+.deroule summary{list-style:none;cursor:pointer}
+.deroule summary::-webkit-details-marker{display:none}
+.deroule[open]>summary::before{content:"";position:fixed;inset:0;z-index:1;cursor:default}
+.deroule-liste{position:absolute;right:0;top:calc(100% + 6px);z-index:2;min-width:100%;padding:5px;border-radius:12px;background:#1c1c20;box-shadow:0 16px 40px rgb(0 0 0 / .6)}
+.deroule-liste a{display:block;padding:9px 11px;border-radius:8px;font-size:14px}
+.deroule-liste a:hover{background:#2e2e35}
 .moi{--t:34px;display:flex;align-items:center;gap:10px;min-width:0;margin-left:12px}
 .moi .tete{--t:34px}
 .moi div{min-width:0;line-height:1.25}
@@ -32,7 +44,7 @@
 
 /* ── Le plateau : scène et panneau ── */
 .plateau{display:grid;grid-template-columns:minmax(320px,440px) minmax(0,1fr);gap:clamp(24px,3.4vw,56px);max-width:1520px;padding:0 20px 20px}
-.scenette{position:sticky;top:20px;display:flex;flex-direction:column;height:calc(100vh - 84px);min-height:520px;overflow:hidden;border-radius:20px;
+.scenette{position:sticky;top:64px;display:flex;flex-direction:column;height:calc(100vh - 84px);min-height:520px;overflow:hidden;border-radius:20px;
   background:radial-gradient(700px 420px at 60% 30%,rgb(111 156 255 / .3),transparent 70%),linear-gradient(180deg,#0a1226 0%,#13234a 55%,#1b3166 100%)}
 .scenette-joueur{position:relative;flex:1;min-height:0;display:grid;place-items:center}
 .scenette-vide{max-width:260px;padding:14px 18px;border-radius:12px;text-align:center;background:rgb(0 0 0 / .55)}
@@ -45,17 +57,26 @@
 @keyframes pivote-dos{from{transform:rotateX(-9deg) rotateY(145deg)}to{transform:rotateX(-9deg) rotateY(215deg)}}
 .essai{position:relative;display:flex;align-items:center;gap:12px;margin:0 14px 10px;padding:8px 8px 8px 16px;border-radius:13px;font-size:14px;background:rgb(0 0 0 / .62)}
 .essai>span{flex:1;min-width:0}
-.persos{position:relative;display:flex;gap:6px;margin:0 14px 14px;padding:5px;overflow-x:auto;scrollbar-width:none;border-radius:13px;background:rgb(0 0 0 / .5)}
-.persos a{--t:28px;flex:1 0 auto;display:flex;align-items:center;justify-content:center;gap:9px;padding:6px 12px 6px 6px;border-radius:9px;font-size:14px;font-weight:500;color:rgb(255 255 255 / .75);transition:background .15s,color .15s}
-.persos a .tete{--t:28px;border-radius:6px}
-.persos a:hover{color:#fff}
-.persos a[aria-current]{background:rgb(255 255 255 / .16);color:#fff}
+/* le compte affiché ; la liste s'ouvre vers le haut */
+.scenette:has(.persos[open]){z-index:15}
+.persos{--t:32px;margin:0 14px 14px}
+.persos .tete{--t:32px;border-radius:7px}
+.persos summary,.perso-seul,.persos .deroule-liste a{display:flex;align-items:center;gap:11px;font-size:15px;font-weight:600}
+.persos summary,.perso-seul{height:52px;padding:0 14px 0 10px;border-radius:13px;background:rgb(0 0 0 / .62);transition:background .15s}
+.persos summary:hover,.persos[open] summary{background:rgb(0 0 0 / .85)}
+.perso-nom{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.perso-nom small{display:block;font-size:13px;font-weight:400;line-height:1.3;color:var(--muted)}
+.persos summary>.ic{width:20px;height:20px;color:var(--muted);transition:transform .15s}
+.persos[open] summary>.ic{transform:rotate(180deg)}
+.persos .deroule-liste{top:auto;bottom:calc(100% + 6px);left:0;max-height:300px;overflow-y:auto}
+.persos .deroule-liste a{padding:8px;line-height:1.3}
+.persos a[aria-current]>.ic{margin-right:6px;color:var(--ok)}
 
 /* ── Onglets ── */
 .panneau{min-width:0;padding-bottom:28px}
 .o{position:fixed;top:50%;left:0;opacity:0;pointer-events:none}
-.onglets{position:sticky;top:0;z-index:10;display:flex;gap:4px;margin:0 -8px 26px;padding:12px 8px;overflow-x:auto;scrollbar-width:none;background:linear-gradient(#000 82%,transparent)}
-.onglets::-webkit-scrollbar,.persos::-webkit-scrollbar{display:none}
+.onglets{position:sticky;top:64px;z-index:10;display:flex;gap:4px;margin:0 -8px 26px;padding:12px 8px;overflow-x:auto;scrollbar-width:none;background:linear-gradient(#000 82%,transparent)}
+.onglets::-webkit-scrollbar{display:none}
 .onglets label{display:flex;align-items:center;gap:9px;flex:none;height:42px;padding:0 16px;border-radius:11px;font-weight:500;color:var(--muted);cursor:pointer;transition:background .15s,color .15s}
 .onglets label:hover{color:var(--text)}
 #o-garde:checked~.onglets [for=o-garde],#o-mc:checked~.onglets [for=o-mc],#o-liens:checked~.onglets [for=o-liens],#o-reglages:checked~.onglets [for=o-reglages]{background:#fff;color:#09090b}
@@ -71,7 +92,7 @@
 /* ── Garde-robe : le joueur porte chaque cosmétique ── */
 .tuiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(164px,1fr));gap:12px}
 .tuile-form{display:contents}
-.tuile{position:relative;display:flex;flex-direction:column;width:100%;padding:0 0 12px;border:0;border-radius:14px;overflow:hidden;background:#131316;color:var(--text);font:inherit;text-align:left;cursor:pointer;scroll-margin:90px;transition:background .15s,box-shadow .15s}
+.tuile{position:relative;display:flex;flex-direction:column;width:100%;padding:0 0 12px;border:0;border-radius:14px;overflow:hidden;background:#131316;color:var(--text);font:inherit;text-align:left;cursor:pointer;scroll-margin:150px;transition:background .15s,box-shadow .15s}
 .tuile:hover{background:#1d1d22}
 .tuile-img{display:block;aspect-ratio:1;margin-bottom:11px;overflow:hidden;background:linear-gradient(180deg,#1d3160,#3a5796)}
 .tuile-img img{display:block;width:100%;height:100%;object-fit:contain;transition:transform .2s}
@@ -96,6 +117,9 @@
 .tuile.verrou .tuile-img{background:linear-gradient(180deg,#1b1c22,#34363f)}
 .tuile.verrou .tuile-img img{opacity:.6}
 .tuile.verrou:hover .tuile-img img,.tuile.essayee .tuile-img img{opacity:1}
+.tuile-cadre{position:relative;display:flex}
+.engrenage{position:absolute;top:8px;right:8px;width:36px;height:36px;padding:0;background:rgb(0 0 0 / .6)}
+.engrenage:hover{background:rgb(0 0 0 / .85)}
 .vide{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:22px;padding:26px;border-radius:16px;background:#131316}
 .vide p{color:var(--muted)}
 .vide .btn{margin-top:12px}
@@ -120,14 +144,6 @@
 .bon .ic{width:14px;height:14px}
 .nombre{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}
 .rien{padding:20px 18px;color:var(--muted)}
-.rangee-ouvre>summary{list-style:none;cursor:pointer}
-.rangee-ouvre>summary::-webkit-details-marker{display:none}
-.rangee-ouvre>summary:hover .btn{background:#2a2a30}
-.rangee-ouvre:not([open]) .ouvert,.rangee-ouvre[open] .ferme{display:none}
-.rangee-corps{padding:0 18px 18px}
-.rangee-corps p{font-size:14px;color:var(--muted)}
-.rangee-corps form+p{margin-top:10px}
-.rangee-corps p+form{margin-top:12px}
 .danger .rangee-txt strong{color:var(--bad)}
 .saisie{display:flex;gap:8px;max-width:440px}
 .rangee-txt .saisie{margin-top:12px}
@@ -137,6 +153,27 @@
 .inter i{display:block;width:22px;height:22px;border-radius:50%;background:#fff;transition:transform .15s}
 .inter[aria-checked=true]{background:#4fae86}
 .inter[aria-checked=true] i{transform:translateX(18px)}
+
+/* ── Fenêtres : modifier, confirmer (popover, sans script) ── */
+.fenetre{width:min(440px,calc(100vw - 28px));max-height:calc(100dvh - 28px);margin:auto;padding:24px;border:0;border-radius:18px;overflow:auto;background:#17171b;color:var(--text);box-shadow:0 30px 90px rgb(0 0 0 / .7);font-size:15px}
+.fenetre::backdrop{background:rgb(3 6 16 / .72)}
+.fenetre:popover-open{animation:fenetre-in .18s cubic-bezier(.2,.8,.2,1)}
+@keyframes fenetre-in{from{opacity:0;transform:translateY(10px) scale(.98)}}
+.fenetre h2{font-size:21px;line-height:1.25}
+.fenetre p{margin-top:8px;color:var(--muted)}
+.fenetre-form{display:flex;flex-direction:column;margin-top:18px}
+.compte-page .fenetre-form :is(input[type=text],select){flex:none;width:100%;height:46px}
+.fenetre-form textarea{margin-top:14px;font-size:15px;background:#0a0a0c}
+.fenetre-form p{margin-top:7px;font-size:14px}
+.fenetre-fin{display:flex;justify-content:flex-end;gap:8px;margin-top:22px}
+.case{padding:0;margin-bottom:8px;font-weight:600}
+.segments{display:grid;grid-template-columns:1fr 1fr;gap:4px;min-width:0;margin:18px 0 0;padding:0;border:0}
+.segments label{position:relative;cursor:pointer}
+.segments input{position:absolute;opacity:0}
+.segments span{display:grid;place-items:center;height:42px;border-radius:9px;background:#26262b;font-weight:500;transition:background .15s,color .15s}
+.segments input:checked+span{background:#fff;color:#09090b}
+.segments input:focus-visible+span{outline:2px solid #8fb4ff;outline-offset:2px}
+.compte-page .etoiles .rangee{min-height:0;padding:0;justify-content:flex-end;gap:4px}
 
 .pied{display:flex;gap:20px;margin-top:44px;font-size:14px;color:var(--muted)}
 .pied a:hover{color:var(--text)}
@@ -151,8 +188,8 @@
 
 @media (max-width:1100px){
   .plateau{grid-template-columns:minmax(290px,340px) minmax(0,1fr);gap:24px}
-  .barre .discret-mobile span,.moi div{display:none}
-  .discret-mobile{width:38px;padding:0}
+  .barre :is(.discret-mobile,.donner)>span,.moi div{display:none}
+  .barre :is(.discret-mobile,.donner){width:38px;padding:0}
 }
 @media (max-height:800px) and (min-width:821px){
   .scenette .scene3d{transform:scale(.92)}
@@ -161,23 +198,22 @@
   .barre{height:58px;padding:0 14px}
   .barre .menu summary span{display:none}
   .barre .menu summary{width:38px;padding:0}
-  .menu-liste{right:auto;left:50%;transform:translateX(-50%);min-width:130px}
+  .menu .deroule-liste{min-width:140px}
   .moi{margin-left:4px}
   .plateau{display:block;padding:0 14px 14px}
   .scenette{position:relative;top:0;height:430px;min-height:0}
   .scenette .scene3d{transform:scale(.68);margin:-60px 0}
   .tourner{width:40px;padding:0}
   .tourner span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-  .onglets{display:grid;grid-template-columns:repeat(4,1fr);margin:0 -14px 18px;padding:12px 14px}
+  .onglets{top:58px;display:grid;grid-template-columns:repeat(4,1fr);margin:0 -14px 18px;padding:12px 14px}
   .onglets label{flex-direction:column;justify-content:center;gap:4px;height:58px;padding:0;font-size:12.5px}
   .onglets .ic{width:19px;height:19px}
   .vue>h2{font-size:26px}
   .tuiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   .compte-page .rangee{gap:12px;padding:14px}
   /* deux boutons, ou un long numéro : sous le texte */
-  .compte-page .rangee:has(.rangee-fin>:nth-child(2),code){flex-wrap:wrap}
-  .rangee:has(.rangee-fin>:nth-child(2),code) .rangee-txt{flex-basis:100%}
-  .rangee-corps{padding:0 14px 16px}
+  .compte-page .rangee:has(.rangee-fin>form+*,.rangee-fin>code){flex-wrap:wrap}
+  .rangee:has(.rangee-fin>form+*,.rangee-fin>code) .rangee-txt{flex-basis:100%}
 }
 @media (hover:none){
   .tuile .survol{display:none}
