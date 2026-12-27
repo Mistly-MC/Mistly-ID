@@ -31,7 +31,7 @@ use crate::outils::{encoder, nettoyer, uuid_hors_ligne};
 use crate::stockage::Compte;
 
 const PAR_PAGE: usize = 50;
-const FILTRES: [(&str, &str); 5] = [("all", "All"), ("admins", "Admins"), ("premium", "Premium"), ("launcher", "Signed in to a launcher"), ("banned", "Banned")];
+const FILTRES: [(&str, &str); 4] = [("all", "All"), ("admins", "Admins"), ("launcher", "Signed in to a launcher"), ("banned", "Banned")];
 
 fn correspond(c: &Compte, q: &str) -> bool {
     let q = q.to_lowercase();
@@ -53,13 +53,16 @@ fn droits(etat: &Etat, moi: &Compte, c: &Compte) -> (bool, bool) {
     (chef || !c.admin, chef && c.banni.is_none())
 }
 
-fn lien(q: &str, filtre: &str, page: usize) -> String {
-    format!("/admin/mistid?q={}&filter={filtre}&page={page}", encoder(q))
+fn lien(q: &str, filtre: &str, comptes: &str, grille: bool, page: usize) -> String {
+    format!("/admin/mistid?q={}&filter={filtre}&type={comptes}&view={}&page={page}", encoder(q), if grille { "grid" } else { "list" })
 }
 
 pub fn page(etat: &Etat, moi: &Compte, uri: &Uri) -> Markup {
     let q = nettoyer(parametre(uri, "q").unwrap_or_default().trim(), 64);
     let filtre = parametre(uri, "filter").and_then(|f| FILTRES.iter().find(|x| x.0 == f)).map_or("all", |f| f.0);
+    let comptes = vue::comptes_affiches(&parametre(uri, "type").unwrap_or_default());
+    let grille = parametre(uri, "view").as_deref() == Some("grid");
+    let lien = |filtre: &str, comptes: &str, grille: bool, page: usize| lien(&q, filtre, comptes, grille, page);
     let mut tous = etat.stockage.tous();
     tous.sort_by_key(|c| std::cmp::Reverse(c.cree));
     let total = tous.len();
@@ -68,9 +71,14 @@ pub fn page(etat: &Etat, moi: &Compte, uri: &Uri) -> Markup {
         .filter(|c| q.is_empty() || correspond(c, &q))
         .filter(|c| match filtre {
             "admins" => est_admin(etat, c),
-            "premium" => !c.premium.is_empty(),
             "launcher" => etat.stockage.connexions_actives(&c.id) > 0,
             "banned" => c.banni.is_some(),
+            _ => true,
+        })
+        // les deux cases cochées : aussi les comptes sans aucun compte Minecraft
+        .filter(|c| match comptes {
+            "cracked" => !c.pseudos.is_empty(),
+            "premium" => !c.premium.is_empty(),
             _ => true,
         })
         .collect();
@@ -83,6 +91,7 @@ pub fn page(etat: &Etat, moi: &Compte, uri: &Uri) -> Markup {
             input type="hidden" name="action" value=(action);
             input type="hidden" name="q" value=(q);
             input type="hidden" name="filter" value=(filtre);
+            input type="hidden" name="type" value=(comptes);
         }
     };
     vue::shell(
@@ -96,16 +105,39 @@ pub fn page(etat: &Etat, moi: &Compte, uri: &Uri) -> Markup {
                     (icons::search())
                     input type="search" name="q" value=(q) placeholder="Name, @username, Minecraft name, UUID or Mist ID…" aria-label="Search for a Mist ID";
                     input type="hidden" name="filter" value=(filtre);
+                    input type="hidden" name="type" value=(comptes);
+                    input type="hidden" name="view" value=(if grille { "grid" } else { "list" });
                 }
             }
-            div.chips {
-                @for (code, nom) in FILTRES {
-                    a href=(lien(&q, code, 1)) aria-current=[(code == filtre).then_some("true")] { (nom) }
+            div.filters {
+                div.chips {
+                    @for (code, nom) in FILTRES {
+                        a href=(lien(code, comptes, grille, 1)) aria-current=[(code == filtre).then_some("true")] { (nom) }
+                    }
                 }
+                (vue::affichage(comptes, grille, |c, g| lien(filtre, c, g, 1)))
             }
             section.panel.flush {
                 @if liste.is_empty() {
                     p.empty { "No account matches." }
+                } @else if grille {
+                    // une carte ouvre ce compte dans la liste, avec ses actions
+                    ul.heads {
+                        @for c in liste.iter().skip((page - 1) * PAR_PAGE).take(PAR_PAGE) {
+                            @let (premium, cracke) = (c.premium.first().map(|p| p.nom.as_str()), c.pseudos.first().map(String::as_str));
+                            @let joueur = if comptes == "cracked" { cracke } else { premium.or(cracke) };
+                            li { a href=(format!("/admin/mistid?q={}", encoder(&c.id))) title=(c.id) {
+                                (vue::tete(joueur, 72))
+                                strong { (c.nom) }
+                                small { "@" (c.utilisateur) }
+                                small { (joueur.unwrap_or("no Minecraft account")) }
+                                span.marks {
+                                    @if proprietaire(etat, &c.id) { span.tag.give { "owner" } } @else if c.admin { span.tag.give { "admin" } }
+                                    @if c.banni.is_some() { span.tag.bad { "banned" } }
+                                }
+                            } }
+                        }
+                    }
                 } @else {
                     table.tbl.mistid {
                         thead { tr { th { "User" } th { "Sign-in" } th { "Minecraft" } th { "Launcher" } th {} } }
@@ -172,9 +204,9 @@ pub fn page(etat: &Etat, moi: &Compte, uri: &Uri) -> Markup {
                 span.muted { (liste.len()) @if liste.len() != total { " of " (total) } " account(s)" }
                 @if pages > 1 {
                     div {
-                        @if page > 1 { a.btn.sm href=(lien(&q, filtre, page - 1)) { "Previous" } }
+                        @if page > 1 { a.btn.sm href=(lien(filtre, comptes, grille, page - 1)) { "Previous" } }
                         span.muted { "page " (page) " / " (pages) }
-                        @if page < pages { a.btn.sm href=(lien(&q, filtre, page + 1)) { "Next" } }
+                        @if page < pages { a.btn.sm href=(lien(filtre, comptes, grille, page + 1)) { "Next" } }
                     }
                 }
             }
@@ -186,7 +218,7 @@ pub fn page(etat: &Etat, moi: &Compte, uri: &Uri) -> Markup {
 pub fn agir(etat: &Arc<Etat>, moi: &Compte, ip: &str, champs: &[(&str, &str)]) -> Response {
     let champ = |nom: &str| champs.iter().find(|(k, _)| *k == nom).map_or("", |(_, v)| *v);
     let filtre = FILTRES.iter().find(|f| f.0 == champ("filter")).map_or("all", |f| f.0);
-    let vers = lien(&nettoyer(champ("q"), 64), filtre, 1);
+    let vers = lien(&nettoyer(champ("q"), 64), filtre, vue::comptes_affiches(champ("type")), false, 1);
     let Some(c) = etat.stockage.compte(champ("id")) else { return retour(&vers, false, "This account no longer exists.") };
     let (peut_bannir, peut_nommer) = droits(etat, moi, &c);
     let nom = format!("@{}", c.utilisateur);

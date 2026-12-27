@@ -165,9 +165,41 @@ fn site(chemin: &str) -> String {
 }
 
 /// Tête du joueur, dessinée par admin.js depuis son skin (`/skin/<pseudo>`).
-fn tete(nom: Option<&str>, taille: u32) -> Markup {
+pub(super) fn tete(nom: Option<&str>, taille: u32) -> Markup {
     html! {
         canvas.head width="8" height="8" data-name=[nom] style=(format!("width:{taille}px;height:{taille}px")) aria-hidden="true" {}
+    }
+}
+
+/// Quels comptes Minecraft afficher (`type`) : les deux cases du tableau de bord.
+pub(super) fn comptes_affiches(valeur: &str) -> &'static str {
+    match valeur {
+        "cracked" => "cracked",
+        "premium" => "premium",
+        _ => "all",
+    }
+}
+
+/// Les cases « Cracked » et « Premium », et le choix liste ou grille. `lien` : l'adresse de la page
+/// avec ces comptes et cet affichage. Décocher la dernière case recoche les deux (jamais une page vide).
+pub(super) fn affichage(comptes: &str, grille: bool, lien: impl Fn(&str, bool) -> String) -> Markup {
+    let case = |nom: &str, autre: &str| {
+        let cochee = comptes != autre;
+        html! {
+            a.check role="checkbox" aria-checked=(cochee) href=(lien(if comptes == "all" { autre } else { "all" }, grille)) {
+                span.box { @if cochee { (icons::check()) } } (nom)
+            }
+        }
+    };
+    html! {
+        div.display {
+            (case("Cracked", "premium"))
+            (case("Premium", "cracked"))
+            div.views {
+                a href=(lien(comptes, false)) aria-current=[(!grille).then_some("true")] aria-label="List" title="List" { (icons::list()) }
+                a href=(lien(comptes, true)) aria-current=[grille.then_some("true")] aria-label="Grid" title="Grid" { (icons::grid()) }
+            }
+        }
     }
 }
 
@@ -648,10 +680,14 @@ fn telemetrie_bloc(t: &Value) -> Markup {
 // ---------- Joueurs ----------
 
 fn joueurs(flash: &Flash, d: &m::Joueurs) -> Markup {
-    let m::Joueurs { q, filtre, lignes, total, page, pages, catalogue } = d;
+    let m::Joueurs { q, filtre, lignes, total, page, pages, catalogue, comptes, grille } = d;
     let (total, page, pages) = (*total, *page, *pages);
+    let (comptes, grille) = (comptes_affiches(comptes), *grille);
     let filtres = [("all", "All"), ("online", "Online"), ("granted", "Changed cosmetics"), ("banned", "Banned"), ("staff", "Staff"), ("notes", "With a note"), ("manual", "Added by hand")];
-    let lien_page = |p: usize| format!("/admin/players?q={}&filter={filtre}&page={p}", crate::outils::encoder(q));
+    let lien = |filtre: &str, comptes: &str, grille: bool, p: usize| {
+        format!("/admin/players?q={}&filter={}&type={comptes}&view={}&page={p}", crate::outils::encoder(q), crate::outils::encoder(filtre), if grille { "grid" } else { "list" })
+    };
+    let lien_page = |p: usize| lien(filtre, comptes, grille, p);
     shell(
         "Players",
         Some(Onglet::Joueurs),
@@ -663,20 +699,41 @@ fn joueurs(flash: &Flash, d: &m::Joueurs) -> Markup {
                     (icons::search())
                     input type="search" name="q" value=(q) placeholder="Username or UUID…" aria-label="Search for a player";
                     input type="hidden" name="filter" value=(filtre);
+                    input type="hidden" name="type" value=(comptes);
+                    input type="hidden" name="view" value=(if grille { "grid" } else { "list" });
                 }
                 form.add method="post" action="/admin/players/add" {
                     input type="text" name="name" placeholder="Username or UUID to add" aria-label="Add a player" required;
                     button.btn.sm type="submit" { "Add" }
                 }
             }
-            div.chips {
-                @for (code, nom) in filtres {
-                    a href=(format!("/admin/players?q={}&filter={code}", crate::outils::encoder(q))) aria-current=[(code == filtre).then_some("true")] { (nom) }
+            div.filters {
+                div.chips {
+                    @for (code, nom) in filtres {
+                        a href=(lien(code, comptes, grille, 1)) aria-current=[(code == filtre).then_some("true")] { (nom) }
+                    }
                 }
+                (affichage(comptes, grille, |c, g| lien(filtre, c, g, 1)))
             }
             section.panel.flush {
                 @if lignes.is_empty() {
                     p.empty { "No player matches." }
+                } @else if grille {
+                    ul.heads {
+                        @for l in lignes {
+                            @let f = &l.fiche;
+                            li { a href=(format!("/admin/players/{}", l.uuid)) title=(avec_tirets(&l.uuid)) {
+                                (tete(f.name.as_deref(), 72))
+                                strong { (nom_ou_uuid(f.name.as_deref(), &l.uuid)) }
+                                small { @match f.last_seen { Some(t) => (il_y_a(t)), None => "never seen" } }
+                                span.marks {
+                                    @if l.en_ligne { span.tag.on { "online" } }
+                                    @if f.banned { span.tag.bad { "banned" } }
+                                    @if f.staff { span.tag.on { "staff" } }
+                                }
+                            } }
+                        }
+                    }
                 } @else {
                     table.tbl {
                         thead { tr { th { "Player" } th { "Cosmetics" } th { "First seen" } th { "Last seen" } th.num { "Sign-ins" } } }
