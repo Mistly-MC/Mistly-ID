@@ -859,6 +859,11 @@ async fn onglet_mist_id_et_role_admin() {
     let csrf = csrf_de(&html);
     let (_, _, html) = envoyer(&etat, sur_panel(get("/secret-1234/mistid?q=joueur_hl", Some(&cookie)))).await;
     assert!(html.contains(&joueur) && !html.contains(&bras));
+    // les cases Cracked et Premium, et la grille avec les têtes
+    let (_, _, html) = envoyer(&etat, sur_panel(get("/secret-1234/mistid?type=cracked&view=grid", Some(&cookie)))).await;
+    assert!(html.contains("data-name=\"Joueur_hl\"") && !html.contains(&bras) && !html.contains("<table"));
+    let (_, _, html) = envoyer(&etat, sur_panel(get("/secret-1234/mistid?type=premium", Some(&cookie)))).await;
+    assert!(html.contains("No account matches") && !html.contains("\"/admin"));
     let agir = async |cookie: &str, csrf: &str, action: &str, id: &str| {
         let corps = format!("csrf={csrf}&action={action}&id={id}&reason=spam");
         lieu(&envoyer(&etat, sur_panel(post("/secret-1234/mistid", &corps, Some(cookie), Some(PANEL)))).await.1).contains("ok=")
@@ -1010,6 +1015,24 @@ async fn captcha_a_la_connexion_et_avant_les_actions() {
     assert_eq!(retour, format!("/oauth/continue?demande={demande}&msg=captcha"));
     let (_, _, page) = envoyer(&etat, get(&retour, None)).await;
     assert!(page.contains("anti-bot check") && page.contains(&demande));
+
+    // autoriser une application : le captcha aussi, sans perdre la demande ; refuser n'en veut pas
+    let (c2, _) = etat.stockage.connexion(Fournisseur::Discord, "8", "Max", true).unwrap();
+    etat.stockage.finir_intro(&c2.id);
+    let session2 = etat.stockage.ouvrir_session(&c2.id).unwrap();
+    let (_, csrf2) = etat.stockage.session(&session2).unwrap();
+    let cookie2 = format!("__Host-mistid={session2}");
+    let suite = format!("/oauth/continue?demande={demande}");
+    let (_, h, page) = envoyer(&etat, get(&suite, Some(&cookie2))).await;
+    assert_eq!(page.matches("cf-turnstile").count(), 1);
+    assert!(page.contains("data-action=\"authorize\"") && csp(&h).contains("script-src https://challenges.cloudflare.com;"));
+    let corps = format!("csrf={csrf2}&demande={demande}&accepter=");
+    let (_, h, _) = envoyer(&etat, post("/oauth/decision", &format!("{corps}1"), Some(&cookie2), Some(URL))).await;
+    assert_eq!(lieu(&h), format!("{suite}&msg=captcha"));
+    let (_, _, page) = envoyer(&etat, get(&lieu(&h), Some(&cookie2))).await;
+    assert!(page.contains("anti-bot check") && page.contains(&demande));
+    let (_, h, _) = envoyer(&etat, post("/oauth/decision", &format!("{corps}0"), Some(&cookie2), Some(URL))).await;
+    assert!(lieu(&h).starts_with(&format!("{RETOUR}?error=access_denied")));
 
     // la page du compte : toujours aucun script
     let (c, _) = etat.stockage.connexion(Fournisseur::Discord, "7", "Lea", true).unwrap();

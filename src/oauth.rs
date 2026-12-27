@@ -43,6 +43,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use crate::Etat;
+use crate::captcha;
 use crate::debit::Sorte;
 use crate::fournisseurs;
 use crate::outils::{adresse, egal, forme_jeton, maintenant, redirection, uuid_hors_ligne};
@@ -180,17 +181,8 @@ pub async fn continuer(State(etat): State<Arc<Etat>>, Query(s): Query<Suite>, en
     let droit = |ic: maud::Markup, titre: &str, texte: &str| {
         html! { li { span.droit-ic { (ic) } div { strong { (titre) } span { (texte) } } } }
     };
-    let decision = |accepter: &str, classe: &str, texte: &str| {
-        html! {
-            form method="post" action="/oauth/decision" {
-                input type="hidden" name="csrf" value=(session.csrf);
-                input type="hidden" name="demande" value=(id);
-                input type="hidden" name="accepter" value=(accepter);
-                button class={ "bouton " (classe) } type="submit" { (texte) }
-            }
-        }
-    };
-    gabarit(
+    let msg = s.msg.as_deref().filter(|m| *m == "captcha").and_then(|m| pages::message(fr, m));
+    let mut res = gabarit(
         fr,
         t(fr, "Autoriser", "Authorize"),
         html! {
@@ -201,6 +193,7 @@ pub async fn continuer(State(etat): State<Arc<Etat>>, Query(s): Query<Suite>, en
             }
             h1.titre-app { (app) }
             p.lg-sub { (t(fr, "veut accéder à ton Mist ID", "wants to access your Mist ID")) }
+            (pages::bandeau(msg))
             div.qui {
                 div { strong { (c.nom) } span { "@" (c.utilisateur) } }
                 form method="post" action="/logout" {
@@ -225,9 +218,15 @@ pub async fn continuer(State(etat): State<Arc<Etat>>, Query(s): Query<Suite>, en
                         t(fr, "Ton nom s'affiche sur les bugs que tu signales. Rien d'autre n'est gardé.", "Your name shows on the bugs you report. Nothing else is kept.")))
                 }
             }
-            div.choix {
-                (decision("0", "secondaire", t(fr, "Refuser", "Deny")))
-                (decision("1", "", t(fr, "Autoriser", "Allow")))
+            // un seul formulaire, donc un seul captcha ; refuser n'en demande pas
+            form.accord.a-verifier method="post" action="/oauth/decision" {
+                input type="hidden" name="csrf" value=(session.csrf);
+                input type="hidden" name="demande" value=(id);
+                (captcha::widget(&etat.config, fr, captcha::AUTORISATION))
+                div.choix {
+                    button.bouton.secondaire type="submit" name="accepter" value="0" { (t(fr, "Refuser", "Deny")) }
+                    button.bouton type="submit" name="accepter" value="1" { (t(fr, "Autoriser", "Allow")) }
+                }
             }
             p.lg-note {
                 (pages::icone::cadenas())
@@ -235,7 +234,11 @@ pub async fn continuer(State(etat): State<Arc<Etat>>, Query(s): Query<Suite>, en
                           "Your Google or Discord password is never shared. Remove access anytime: \u{201c}Sign out everywhere\u{201d} on id.mistly.cc.")) }
             }
         },
-    )
+    );
+    if etat.config.turnstile.is_some() {
+        res.extensions_mut().insert(captcha::AvecCaptcha);
+    }
+    res
 }
 
 #[derive(Deserialize)]
@@ -243,6 +246,8 @@ pub struct Decision {
     csrf: String,
     demande: String,
     accepter: String,
+    #[serde(rename = "cf-turnstile-response")]
+    captcha: Option<String>,
 }
 
 /// `POST /oauth/decision` : renvoie vers le launcher avec un code (ou un refus).
@@ -254,6 +259,10 @@ pub async fn decision(State(etat): State<Arc<Etat>>, entetes: HeaderMap, Form(f)
     let Some(session) = pages::connecte(&etat, &entetes).filter(|s| egal(&s.csrf, &f.csrf)) else {
         return pages::erreur(fr, StatusCode::FORBIDDEN, t(fr, "Session expirée.", "Session expired."));
     };
+    // avant de prendre la demande : un captcha raté ne la perd pas
+    if f.accepter == "1" && !captcha::verifier(&etat, f.captcha.as_deref(), captcha::AUTORISATION).await {
+        return redirection(&format!("/oauth/continue?demande={}&msg=captcha", crate::outils::encoder(&f.demande)));
+    }
     let Some(d) = etat.stockage.prendre_demande(&f.demande) else {
         return pages::erreur(fr, StatusCode::BAD_REQUEST, t(fr, "Cette demande a expiré : recommence la connexion.", "This request expired: start signing in again."));
     };

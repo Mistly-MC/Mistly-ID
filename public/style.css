@@ -92,7 +92,7 @@ form{margin:0}
 /* ── Captcha (Turnstile) : les boutons attendent sa réponse, 8 s au plus (script bloqué : le clic
    mène alors au message d'erreur) ── */
 .cf-turnstile{min-height:65px}
-.a-verifier:has(.cf-turnstile):not(:has([name=cf-turnstile-response][value]:not([value=""]))) button{animation:attend 8s step-end}
+.a-verifier:has(.cf-turnstile):not(:has([name=cf-turnstile-response][value]:not([value=""]))) button:not([value="0"]){animation:attend 8s step-end}
 @keyframes attend{from{opacity:.5;pointer-events:none}}
 
 .lg-note{display:flex;gap:8px;align-items:flex-start;margin-top:18px;font-size:12.5px;color:var(--dim);text-align:left}
@@ -170,6 +170,7 @@ input[type=text]:focus{outline:0;border-color:rgb(184 204 244 / .5);box-shadow:0
 .droits strong{display:block;font-size:13.5px;font-weight:600}
 .droits span{display:block;font-size:12.5px;line-height:1.45;color:var(--dim)}
 .droits .droit-ic{display:grid;place-items:center;color:var(--muted)}
+.accord{display:flex;flex-direction:column;gap:14px;width:100%}
 .choix{display:grid;grid-template-columns:1fr 1fr;gap:10px;width:100%}
 
 

@@ -11,11 +11,12 @@
 //  Contact : hi@mistly.cc
 //  Misty License 1.0 : free to use, modify and share, not to sell (LICENSE.txt)
 //
-//! Captcha Cloudflare Turnstile : à la connexion, et avant les actions qu'un robot répéterait (nom,
+//! Captcha Cloudflare Turnstile : à la connexion, pour autoriser une application, et avant les actions qu'un robot répéterait (nom,
 //! nom d'utilisateur, pseudo hors ligne, compte lié, avis).
 //!
-//! Turnstile a besoin de son script : il n'est permis que sur les deux pages qui affichent le
-//! captcha (`AvecCaptcha`, lu par `main::securite` pour la CSP), la connexion et la vérification.
+//! Turnstile a besoin de son script : il n'est permis que sur les trois pages qui affichent le
+//! captcha (`AvecCaptcha`, lu par `main::securite` pour la CSP) : la connexion, l'autorisation
+//! d'une application et la vérification.
 //! La page du compte reste sans aucun script : son formulaire mène à la page de vérification, qui
 //! le renvoie avec la réponse du captcha.
 //!
@@ -32,9 +33,10 @@ use crate::outils::formulaire;
 use crate::pages::{Connecte, bandeau, gabarit, icone, marque, message, t};
 
 pub const ORIGINE: &str = "https://challenges.cloudflare.com";
-/// L'action de la page de connexion, et celle de la page de vérification : une réponse obtenue sur
-/// l'une ne sert pas à l'autre.
+/// L'action de chaque page (connexion, autorisation, vérification) : une réponse obtenue sur l'une
+/// ne sert pas à l'autre.
 pub const CONNEXION: &str = "login";
+pub const AUTORISATION: &str = "authorize";
 const VERIFICATION: &str = "account";
 /// Longueur maximale d'une réponse de Turnstile.
 const MAX_REPONSE: usize = 2048;
