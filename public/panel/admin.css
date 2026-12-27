@@ -255,6 +255,27 @@ body.admin.login-page{display:block}
 .chips a{padding:8px 15px;border-radius:999px;font-size:13px;font-weight:500;color:var(--sub);background:var(--card);transition:color .15s,background .15s}
 .chips a:hover{color:var(--txt)}
 .chips a[aria-current]{color:#1b1420;background:var(--lilac)}
+.filters{display:flex;align-items:flex-start;justify-content:space-between;gap:10px 18px;flex-wrap:wrap;margin-bottom:14px}
+.filters .chips{margin:0}
+/* Comptes affichés (cases) et affichage en liste ou en grille */
+.display{display:flex;align-items:center;gap:16px}
+.check{display:inline-flex;align-items:center;gap:8px;padding:8px 0;font-size:13px;font-weight:500;color:var(--sub)}
+.check:hover,.check[aria-checked=true]{color:var(--txt)}
+.check .box{display:grid;place-items:center;width:18px;height:18px;border-radius:6px;border:1px solid var(--edge-2);background:var(--card)}
+.check[aria-checked=true] .box{color:#0b1224;background:var(--lilac);border-color:transparent}
+.check .ic{width:12px;height:12px;stroke-width:3}
+.views{display:flex;gap:2px;padding:3px;border-radius:999px;background:var(--card)}
+.views a{display:grid;place-items:center;width:34px;height:28px;border-radius:999px;color:var(--sub)}
+.views a:hover{color:var(--txt)}
+.views a[aria-current]{color:#0b1224;background:var(--lilac)}
+.heads{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;margin:0;padding:0;list-style:none}
+.heads a{display:flex;flex-direction:column;align-items:center;gap:3px;height:100%;padding:18px 10px 14px;border-radius:16px;text-align:center;color:var(--txt);background:var(--card-2);transition:background .15s}
+.heads a:hover{background:#2a2a2f}
+.heads .head{margin-bottom:9px;border-radius:12px}
+.heads strong,.heads small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.heads strong{font-size:13.5px}
+.heads small{font-size:12px;color:var(--sub)}
+.heads .marks:not(:empty){margin-top:5px}
 .pager{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:13px}
 .pager div{display:flex;align-items:center;gap:10px}
 .admin .btn{border-radius:999px;font-size:13px;font-weight:600;padding:9px 16px;border-color:var(--edge-2);background:var(--card-2)}

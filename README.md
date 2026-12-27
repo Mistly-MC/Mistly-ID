@@ -47,7 +47,7 @@ A service **separate** from mistly.cc: its own container, its own secrets, its o
 | `MISTID_DATA_DIR` | `/app/data` in the image. |
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Discord sign-in. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in. |
-| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile captcha, asked to sign in and before the sensitive account changes. Create a widget (mode "Managed", hostname `id.mistly.cc`) in the Cloudflare dashboard → Turnstile. Both or neither: without them there is no captcha. |
+| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile captcha, asked to sign in, to allow an application and before the sensitive account changes. Create a widget (mode "Managed", hostname `id.mistly.cc`) in the Cloudflare dashboard → Turnstile. Both or neither: without them there is no captcha. |
 | `MISTID_SITE` | `https://mistly.cc` by default. Skins (`/skin`, `/player`) and cosmetics (`/api/mistid/cosmetics`, with a Mist ID access token) of the Minecraft accounts shown on the profile, reviews given in the introduction or from the account page (`/api/mistid/feedback`) and outfit changed from the profile, Minime's skin and shoulder included (`/api/mistid/outfit`). The bug tracker of that site signs in through Mist ID (client `mistly-web`, back to `<MISTID_SITE>/bugs/auth/callback`). |
 | `MISTID_ADMIN_TOKEN` | Optional, 32 characters or more: opens the administration API (`src/admin.rs`). |
 | `MISTID_ADMINS` | The Mist IDs of the owners, separated by commas (a Mist ID is shown on its account page). Owners are always admins of the team dashboard, and only they give or remove the admin role. Without any owner nobody can open the dashboard. |

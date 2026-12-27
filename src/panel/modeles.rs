@@ -135,6 +135,9 @@ pub struct Joueurs {
     pub page: usize,
     pub pages: usize,
     pub catalogue: Vec<Choix>,
+    /// Comptes affichés : `cracked`, `premium`, ou tous
+    pub comptes: String,
+    pub grille: bool,
 }
 
 #[derive(Deserialize, Default)]

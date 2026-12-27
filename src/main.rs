@@ -63,7 +63,7 @@ pub struct Etat {
 /// Discord (connexion), vers le launcher (127.0.0.1) et vers mistly.cc (`site`, retour exact du
 /// bug tracker après l'autorisation) et le tableau de bord de l'équipe (`panel`, idem).
 ///
-/// `captcha` : le script et le cadre de Cloudflare Turnstile, sur les deux pages qui l'affichent.
+/// `captcha` : le script et le cadre de Cloudflare Turnstile, sur les trois pages qui l'affichent.
 fn csp(site: &str, panel: &str, captcha: bool) -> String {
     let turnstile = if captcha { format!("script-src {0}; frame-src {0}; ", captcha::ORIGINE) } else { String::new() };
     format!(
