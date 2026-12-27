@@ -169,7 +169,7 @@ pub async fn continuer(State(etat): State<Arc<Etat>>, Query(s): Query<Suite>, en
     let app = application(&d.client).map_or("?", |a| a.nom);
     let installee = application(&d.client).is_some_and(|a| a.rafraichir);
     let Some(session) = pages::connecte(&etat, &entetes) else {
-        let msg = s.msg.as_deref().filter(|m| *m == "login_failed").map(|_| (false, t(fr, "La connexion a échoué. Réessaie.", "Sign-in failed. Try again.")));
+        let msg = s.msg.as_deref().filter(|m| matches!(*m, "login_failed" | "captcha")).and_then(|m| pages::message(fr, m));
         return pages::page_connexion(&etat, fr, Some((&id, app)), msg);
     };
     let c = &session.compte;

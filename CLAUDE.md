@@ -10,7 +10,7 @@ Le compte Mistly (`id.mistly.cc`) : connexion Google / Discord, OAuth 2.0 pour l
 - Règles de sécurité à ne jamais affaiblir (voir `SECURITY.md`) :
   - ne garder un secret (jeton, code, session) que par son empreinte SHA-256 ;
   - ne jamais logguer un jeton, un code, un secret ni un identifiant Google ou Discord ;
-  - aucun script dans les pages des comptes (`id.mistly.cc`) ; sur `a0`, seulement `admin.js`, jamais en ligne ; chaque formulaire vérifie `Origin` et son jeton anti-CSRF ;
+  - aucun script dans les pages des comptes (`id.mistly.cc`), sauf celui de Turnstile sur la connexion et la page de vérification (`src/captcha.rs`), jamais sur la page du compte ; sur `a0`, seulement `admin.js`, jamais en ligne ; chaque formulaire vérifie `Origin` et son jeton anti-CSRF ;
   - PKCE S256 obligatoire, adresse de retour exacte, pas de redirection ouverte ;
   - jeton d'accès : seul `alg: EdDSA` est accepté.
 - Nouvelle application cliente : l'ajouter à `APPLICATIONS` (`src/oauth.rs`), sans secret, avec une règle d'adresse de retour exacte.

@@ -275,6 +275,11 @@ pub async fn envoyer(
     let Some(s) = formulaire_ok(&etat, &entetes, &r.csrf) else {
         return refuse(fr);
     };
+    // une seule fois, juste après la connexion et son captcha : ensuite ces réglages se changent
+    // sur la page du compte, qui a le sien
+    if s.compte.intro {
+        return redirection("/");
+    }
     let id = s.compte.id.clone();
     let saisie = Saisie {
         nom: Some(r.nom.clone()),
