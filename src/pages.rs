@@ -13,7 +13,8 @@
 //
 //! Les pages : connexion, compte (nom, pseudos Minecraft hors ligne, Google et Discord liés,
 //! déconnexion partout, export et suppression des données). Aucun script : des formulaires
-//! seulement, chacun avec son jeton anti-CSRF, envoyés depuis notre origine.
+//! seulement, chacun avec son jeton anti-CSRF, envoyés depuis notre origine. Seule exception : le
+//! captcha de la page de connexion et de la page de vérification (`captcha.rs`).
 
 use axum::Form;
 use axum::extract::{Path, Query, State};
@@ -24,6 +25,7 @@ use serde::Deserialize;
 use std::sync::{Arc, LazyLock};
 
 use crate::Etat;
+use crate::captcha;
 use crate::debit::Sorte;
 use crate::fournisseurs;
 use crate::outils::maintenant;
@@ -252,7 +254,7 @@ pub fn gabarit(fr: bool, titre: &str, contenu: Markup) -> Response {
 }
 
 /// Le logo et « Mistly ID », en haut des petites pages.
-fn marque(sous_titre: &str) -> Markup {
+pub(crate) fn marque(sous_titre: &str) -> Markup {
     html! {
         img.lg-logo src="/assets/icone.png" alt="" width="56" height="56";
         h1 { "Mistly " strong { "ID" } }
@@ -562,6 +564,7 @@ pub(crate) fn message(fr: bool, code: &str) -> Option<(bool, &'static str)> {
                 "Sign-in failed. Try again."
             },
         ),
+        "captcha" => (false, t(fr, "La vérification anti-robots n'est pas passée : réessaie.", "The anti-bot check didn't go through: try again.")),
         _ => return None,
     })
 }
@@ -620,24 +623,24 @@ pub fn page_connexion(
         )
         .to_string(),
     };
-    gabarit(
+    let mut res = gabarit(
         fr,
         t(fr, "Connexion", "Sign in"),
         html! {
             (marque(&sous_titre))
             (bandeau(msg))
-            div.lg-form {
+            // un seul formulaire, donc un seul captcha : chaque bouton l'envoie à son adresse
+            form.lg-form.a-verifier method="post" {
+                @if let Some((id, _)) = demande { input type="hidden" name="demande" value=(id); }
                 @for f in Fournisseur::TOUS {
                     @if fournisseurs::actif(&etat.config, f) {
-                        form method="post" action={ "/login/" (f.code()) } {
-                            @if let Some((id, _)) = demande { input type="hidden" name="demande" value=(id); }
-                            button class={ "bouton " (f.code()) } type="submit" {
-                                @match f { Fournisseur::Google => (icone::google()), Fournisseur::Discord => (icone::discord()) }
-                                span { (t(fr, "Continuer avec ", "Continue with ")) (f.nom()) }
-                            }
+                        button class={ "bouton " (f.code()) } type="submit" formaction={ "/login/" (f.code()) } {
+                            @match f { Fournisseur::Google => (icone::google()), Fournisseur::Discord => (icone::discord()) }
+                            span { (t(fr, "Continuer avec ", "Continue with ")) (f.nom()) }
                         }
                     }
                 }
+                (captcha::widget(&etat.config, fr, captcha::CONNEXION))
             }
             p.lg-note {
                 (icone::cadenas())
@@ -650,7 +653,11 @@ pub fn page_connexion(
                 a href=(SITE) aria-label="mistly.cc" title="mistly.cc" { (icone::globe()) }
             }
         },
-    )
+    );
+    if etat.config.turnstile.is_some() {
+        res.extensions_mut().insert(captcha::AvecCaptcha);
+    }
+    res
 }
 
 /// Thèmes du launcher, dans l'ordre de `Reglages::theme`.
@@ -670,7 +677,7 @@ pub(crate) fn il_y_a(fr: bool, quand: u64) -> String {
     }
 }
 
-fn bandeau(msg: Option<(bool, &str)>) -> Markup {
+pub(crate) fn bandeau(msg: Option<(bool, &str)>) -> Markup {
     html! {
         @if let Some((ok, texte)) = msg {
             @if ok {
@@ -687,6 +694,8 @@ fn bandeau(msg: Option<(bool, &str)>) -> Markup {
 #[derive(Deserialize, Default)]
 pub struct Commencer {
     demande: Option<String>,
+    #[serde(rename = "cf-turnstile-response")]
+    captcha: Option<String>,
 }
 
 /// `POST /login/{fournisseur}` : part chez Google ou Discord.
@@ -711,6 +720,9 @@ pub async fn commencer(
         return introuvable(entetes).await;
     };
     let demande = c.demande.filter(|d| etat.stockage.demande(d).is_some());
+    if !captcha::verifier(&etat, c.captcha.as_deref(), captcha::CONNEXION).await {
+        return retour_echec(&But::Connexion { demande }, "captcha");
+    }
     partir(&etat, fr, f, But::Connexion { demande })
 }
 
@@ -795,10 +807,10 @@ pub async fn rappel(
         return effacer(redirection("/?msg=login_failed"));
     };
     if en_cours.fournisseur != f || r.error.is_some() {
-        return effacer(retour_echec(&en_cours.but));
+        return effacer(retour_echec(&en_cours.but, "login_failed"));
     }
     let Some(code) = r.code else {
-        return effacer(retour_echec(&en_cours.but));
+        return effacer(retour_echec(&en_cours.but, "login_failed"));
     };
     let identite = match fournisseurs::identite(
         &etat.config,
@@ -814,7 +826,7 @@ pub async fn rappel(
         Err(e) => {
             // l'erreur ne contient ni code ni jeton
             eprintln!("Connexion {} : {e}", f.nom());
-            return effacer(retour_echec(&en_cours.but));
+            return effacer(retour_echec(&en_cours.but, "login_failed"));
         }
     };
     match en_cours.but {
@@ -894,13 +906,14 @@ pub async fn rappel(
     }
 }
 
-fn retour_echec(but: &But) -> Response {
+/// `msg` : un code de `message`.
+fn retour_echec(but: &But, msg: &str) -> Response {
     match but {
         But::Connexion { demande: Some(d) } => redirection(&format!(
-            "/oauth/continue?demande={}&msg=login_failed",
+            "/oauth/continue?demande={}&msg={msg}",
             crate::outils::encoder(d)
         )),
-        _ => redirection("/?msg=login_failed"),
+        _ => redirection(&format!("/?msg={msg}")),
     }
 }
 
@@ -942,12 +955,23 @@ pub async fn deconnexion(
 pub struct Nom {
     csrf: String,
     nom: String,
+    #[serde(rename = "cf-turnstile-response")]
+    captcha: Option<String>,
 }
 
 #[derive(Deserialize)]
 pub struct Utilisateur {
     csrf: String,
     utilisateur: String,
+    #[serde(rename = "cf-turnstile-response")]
+    captcha: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct Lien {
+    csrf: String,
+    #[serde(rename = "cf-turnstile-response")]
+    captcha: Option<String>,
 }
 
 /// `POST /account/username`
@@ -960,6 +984,9 @@ pub async fn changer_utilisateur(
     let Some(s) = formulaire_ok(&etat, &entetes, &f.csrf) else {
         return refuse(fr);
     };
+    if let Some(page) = captcha::exiger(&etat, fr, &s, f.captcha.as_deref(), "/account/username", &[("utilisateur", &f.utilisateur)]).await {
+        return page;
+    }
     redirection(
         match etat
             .stockage
@@ -1116,6 +1143,8 @@ pub struct Avis {
     note: String,
     #[serde(default)]
     avis: String,
+    #[serde(rename = "cf-turnstile-response")]
+    captcha: Option<String>,
 }
 
 /// `POST /account/review` : l'avis du joueur, lu par l'équipe (gardé par mistly.cc).
@@ -1127,6 +1156,9 @@ pub async fn avis(State(etat): State<Arc<Etat>>, entetes: HeaderMap, Form(f): Fo
     let Some(note) = f.note.parse::<u8>().ok().filter(|n| (1..=5).contains(n)) else {
         return redirection("/?msg=review_rating");
     };
+    if let Some(page) = captcha::exiger(&etat, fr, &s, f.captcha.as_deref(), "/account/review", &[("note", &f.note), ("avis", &f.avis)]).await {
+        return page;
+    }
     let ok = crate::intro::transmettre_avis(&etat, &s.compte, note, &nettoyer(&f.avis, crate::intro::MAX_AVIS), fr).await;
     redirection(if ok { "/?msg=review_sent" } else { "/?msg=review_failed" })
 }
@@ -1144,6 +1176,9 @@ pub async fn renommer(
     if nom.chars().count() < 2 {
         return redirection("/");
     }
+    if let Some(page) = captcha::exiger(&etat, fr, &s, f.captcha.as_deref(), "/account/name", &[("nom", &nom)]).await {
+        return page;
+    }
     let _ = etat.stockage.renommer(&s.compte.id, &nom);
     redirection("/?msg=renamed")
 }
@@ -1152,6 +1187,8 @@ pub async fn renommer(
 pub struct Pseudo {
     csrf: String,
     pseudo: String,
+    #[serde(rename = "cf-turnstile-response")]
+    captcha: Option<String>,
 }
 
 /// Ajoute un pseudo hors ligne, après avoir vérifié chez Mojang qu'il n'est pas premium.
@@ -1207,6 +1244,9 @@ pub async fn ajouter_pseudo(
     let Some(s) = formulaire_ok(&etat, &entetes, &f.csrf) else {
         return refuse(fr);
     };
+    if let Some(page) = captcha::exiger(&etat, fr, &s, f.captcha.as_deref(), "/account/minecraft/add", &[("pseudo", f.pseudo.trim())]).await {
+        return page;
+    }
     let msg =
         match ajouter_pseudo_au_compte(&etat, &s.compte.id, f.pseudo.trim(), &adresse(&entetes))
             .await
@@ -1234,7 +1274,7 @@ pub async fn lier(
     State(etat): State<Arc<Etat>>,
     Path(f): Path<String>,
     entetes: HeaderMap,
-    Form(c): Form<Csrf>,
+    Form(c): Form<Lien>,
 ) -> Response {
     let fr = francais(&entetes);
     let Some(s) = formulaire_ok(&etat, &entetes, &c.csrf) else {
@@ -1243,6 +1283,9 @@ pub async fn lier(
     let Some(f) = Fournisseur::depuis(&f).filter(|f| fournisseurs::actif(&etat.config, *f)) else {
         return introuvable_sync(fr);
     };
+    if let Some(page) = captcha::exiger(&etat, fr, &s, c.captcha.as_deref(), &format!("/account/link/{}", f.code()), &[]).await {
+        return page;
+    }
     partir(
         &etat,
         fr,

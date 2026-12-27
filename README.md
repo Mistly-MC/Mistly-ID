@@ -6,7 +6,7 @@
 
 **The Mistly account, light as the mist.**
 
-Rendered server-side in Rust: sign-in with Google or Discord, linked Minecraft accounts, connected services, and a wardrobe that shows every cosmetic on your own character. No script on the account pages.
+Rendered server-side in Rust: sign-in with Google or Discord, linked Minecraft accounts, connected services, and a wardrobe that shows every cosmetic on your own character. No script on the account page.
 
 [![Mist ID](https://img.shields.io/badge/website-id.mistly.cc-8ab4f8?style=flat-square)](https://id.mistly.cc/)
 [![Rust](https://img.shields.io/badge/written%20in-Rust-orange?style=flat-square&logo=rust)](https://www.rust-lang.org/)
@@ -47,6 +47,7 @@ A service **separate** from mistly.cc: its own container, its own secrets, its o
 | `MISTID_DATA_DIR` | `/app/data` in the image. |
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Discord sign-in. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in. |
+| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile captcha, asked to sign in and before the sensitive account changes. Create a widget (mode "Managed", hostname `id.mistly.cc`) in the Cloudflare dashboard → Turnstile. Both or neither: without them there is no captcha. |
 | `MISTID_SITE` | `https://mistly.cc` by default. Skins (`/skin`, `/player`) and cosmetics (`/api/mistid/cosmetics`, with a Mist ID access token) of the Minecraft accounts shown on the profile, reviews given in the introduction or from the account page (`/api/mistid/feedback`) and outfit changed from the profile, Minime's skin and shoulder included (`/api/mistid/outfit`). The bug tracker of that site signs in through Mist ID (client `mistly-web`, back to `<MISTID_SITE>/bugs/auth/callback`). |
 | `MISTID_ADMIN_TOKEN` | Optional, 32 characters or more: opens the administration API (`src/admin.rs`). |
 | `MISTID_ADMINS` | The Mist IDs of the owners, separated by commas (a Mist ID is shown on its account page). Owners are always admins of the team dashboard, and only they give or remove the admin role. Without any owner nobody can open the dashboard. |
@@ -76,6 +77,8 @@ curl -H "Authorization: Bearer $MISTID_ADMIN_TOKEN" -H "content-type: applicatio
 cargo test
 cargo clippy --all-targets -- -D warnings
 MISTID_DEV=1 MISTID_URL=http://127.0.0.1:3100 DISCORD_CLIENT_ID=… DISCORD_CLIENT_SECRET=… cargo run
+# with the captcha: Cloudflare's test keys (always pass)
+TURNSTILE_SITE_KEY=1x00000000000000000000AA TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 ```
 
 License: Misty License 1.0 (`LICENSE.txt`).

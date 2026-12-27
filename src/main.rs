@@ -17,6 +17,7 @@
 //! d'environnement et `SECURITY.md` pour les protections.
 
 mod admin;
+mod captcha;
 mod cle;
 mod compte;
 mod config;
@@ -61,14 +62,18 @@ pub struct Etat {
 /// d'ailleurs ; les formulaires (et leurs redirections) ne vont que chez nous, chez Google et
 /// Discord (connexion), vers le launcher (127.0.0.1) et vers mistly.cc (`site`, retour exact du
 /// bug tracker après l'autorisation) et le tableau de bord de l'équipe (`panel`, idem).
-fn csp(site: &str, panel: &str) -> String {
+///
+/// `captcha` : le script et le cadre de Cloudflare Turnstile, sur les deux pages qui l'affichent.
+fn csp(site: &str, panel: &str, captcha: bool) -> String {
+    let turnstile = if captcha { format!("script-src {0}; frame-src {0}; ", captcha::ORIGINE) } else { String::new() };
     format!(
-        "default-src 'none'; style-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self' https://accounts.google.com https://discord.com http://127.0.0.1:* {site} {panel}; \
+        "default-src 'none'; {turnstile} style-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self' https://accounts.google.com https://discord.com http://127.0.0.1:* {site} {panel}; \
          frame-ancestors 'none'; base-uri 'none'"
     )
 }
 
-static CSP: std::sync::OnceLock<HeaderValue> = std::sync::OnceLock::new();
+/// Sans et avec captcha.
+static CSP: std::sync::OnceLock<[HeaderValue; 2]> = std::sync::OnceLock::new();
 
 /// En-têtes de sécurité de toutes les réponses.
 async fn securite(req: Request, next: Next) -> Response {
@@ -79,9 +84,10 @@ async fn securite(req: Request, next: Next) -> Response {
     // une erreur ne se garde pas : pendant un déploiement, l'ancienne version répond 404 pour un
     // fichier de la nouvelle, et Cloudflare le garderait un jour
     let trouve = res.status().is_success();
+    let captcha = res.extensions().get::<captcha::AvecCaptcha>().is_some();
     let h = res.headers_mut();
     if let Some(csp) = CSP.get() {
-        h.insert("content-security-policy", csp.clone());
+        h.insert("content-security-policy", csp[usize::from(captcha)].clone());
     }
     let mut mettre = |nom: &'static str, valeur: &'static str| {
         h.insert(nom, HeaderValue::from_static(valeur));
@@ -128,7 +134,7 @@ pub fn http(dev: bool) -> reqwest::Client {
 
 pub fn routes(etat: Arc<Etat>) -> Router {
     // `site` vient de la configuration (https, sans `/` final) : jamais d'un texte reçu
-    let _ = CSP.set(HeaderValue::from_str(&csp(&etat.config.site, &etat.config.panel)).expect("CSP valide"));
+    let _ = CSP.set([false, true].map(|captcha| HeaderValue::from_str(&csp(&etat.config.site, &etat.config.panel, captcha)).expect("CSP valide")));
     Router::new()
         .route("/", get(pages::accueil))
         .route("/style.css", get(pages::style))
@@ -241,6 +247,9 @@ async fn main() {
     }
     if config.google.is_none() && config.discord.is_none() {
         eprintln!("Mistly ID : ni Google ni Discord configuré, personne ne pourra se connecter");
+    }
+    if config.turnstile.is_none() {
+        eprintln!("Mistly ID : pas de captcha (TURNSTILE_SITE_KEY et TURNSTILE_SECRET_KEY)");
     }
     let port = config.port;
     let etat = Arc::new(Etat { stockage: stockage::Stockage::ouvrir(config.dossier.clone()), http: http(config.dev), config, cle, debit: debit::Debit::default(), profil: profil::Cache::default(), appels: Default::default(), panel });

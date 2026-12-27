@@ -41,6 +41,7 @@ pub fn etat() -> (Arc<Etat>, std::path::PathBuf) {
             client_id: "cid".into(),
             secret: "s".into(),
         }),
+        turnstile: None,
         admin: Some("x".repeat(40)),
         admins: Vec::new(),
         panel: PANEL.into(),
@@ -983,5 +984,62 @@ async fn arret_rapide() {
     client.write_all(b"GET /health HTTP/1.1\r\n").await.unwrap();
     let arret = tokio::time::sleep(std::time::Duration::from_millis(200));
     tokio::time::timeout(std::time::Duration::from_secs(10), crate::servir(ecoute, crate::routes(etat), arret)).await.expect("le serveur s'arrête");
+    let _ = std::fs::remove_dir_all(dossier);
+}
+
+#[tokio::test]
+async fn captcha_a_la_connexion_et_avant_les_actions() {
+    let (mut etat, dossier) = etat();
+    Arc::get_mut(&mut etat).unwrap().config.turnstile = Some(config::Turnstile { cle_site: "cle-publique".into(), secret: "cle-secrete".into() });
+    let csp = |h: &axum::http::HeaderMap| h["content-security-policy"].to_str().unwrap().to_string();
+
+    // la connexion : un seul captcha, son script permis par la CSP de cette page
+    let (_, h, page) = envoyer(&etat, get("/", None)).await;
+    assert_eq!(page.matches("data-sitekey=\"cle-publique\"").count(), 1);
+    assert!(!page.contains("cle-secrete"));
+    assert!(csp(&h).contains("script-src https://challenges.cloudflare.com;"));
+    // sans réponse du captcha, on ne part pas chez Discord
+    let (_, h, _) = envoyer(&etat, post("/login/discord", "", None, Some(URL))).await;
+    assert_eq!(lieu(&h), "/?msg=captcha");
+    // une demande du launcher n'est pas perdue
+    let url = format!("/oauth/authorize?response_type=code&client_id=mistly-launcher&redirect_uri={}&state=etat1234&code_challenge={DEFI}&code_challenge_method=S256", crate::outils::encoder(RETOUR));
+    let (_, h, _) = envoyer(&etat, get(&url, None)).await;
+    let demande = parametre(&lieu(&h), "demande").unwrap();
+    let (_, h, _) = envoyer(&etat, post("/login/discord", &format!("demande={demande}"), None, Some(URL))).await;
+    let retour = lieu(&h);
+    assert_eq!(retour, format!("/oauth/continue?demande={demande}&msg=captcha"));
+    let (_, _, page) = envoyer(&etat, get(&retour, None)).await;
+    assert!(page.contains("anti-bot check") && page.contains(&demande));
+
+    // la page du compte : toujours aucun script
+    let (c, _) = etat.stockage.connexion(Fournisseur::Discord, "7", "Lea", true).unwrap();
+    etat.stockage.finir_intro(&c.id);
+    let session = etat.stockage.ouvrir_session(&c.id).unwrap();
+    let (_, csrf) = etat.stockage.session(&session).unwrap();
+    let cookie = format!("__Host-mistid={session}");
+    let (_, h, page) = envoyer(&etat, get("/", Some(&cookie))).await;
+    assert!(!page.contains("<script") && !csp(&h).contains("script-src"));
+
+    // chaque action mène à la vérification, qui garde ce qui a été tapé, sans rien changer
+    for (chemin, champs, garde) in [
+        ("/account/username", "utilisateur=lea.dev", r#"name="utilisateur" value="lea.dev""#),
+        ("/account/name", "nom=%22%3E%3Cb%3ELea", r#"name="nom" value="&quot;&gt;&lt;b&gt;Lea""#),
+        ("/account/minecraft/add", "pseudo=Lea_hl", r#"name="pseudo" value="Lea_hl""#),
+        ("/account/review", "note=5&avis=Bien", r#"name="avis" value="Bien""#),
+        ("/account/link/discord", "", r#"action="/account/link/discord""#),
+    ] {
+        let (s, h, page) = envoyer(&etat, post(chemin, &format!("csrf={csrf}&{champs}"), Some(&cookie), Some(URL))).await;
+        assert_eq!(s, StatusCode::OK, "{chemin}");
+        assert!(page.contains(garde) && page.contains(&format!("action=\"{chemin}\"")) && page.contains("cf-turnstile"), "{chemin}");
+        assert!(csp(&h).contains("script-src https://challenges.cloudflare.com;"));
+        // le jeton anti-CSRF passe toujours avant
+        let (s, _, _) = envoyer(&etat, post(chemin, &format!("csrf=faux&{champs}"), Some(&cookie), Some(URL))).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{chemin}");
+    }
+    // l'introduction, déjà finie, ne permet pas de contourner le captcha
+    let (_, h, _) = envoyer(&etat, post("/welcome", &format!("csrf={csrf}&nom=Autre&utilisateur=lea.dev"), Some(&cookie), Some(URL))).await;
+    assert_eq!(lieu(&h), "/");
+    let apres = etat.stockage.compte(&c.id).unwrap();
+    assert_eq!((apres.nom, apres.utilisateur, apres.pseudos.len()), (c.nom, c.utilisateur, 0));
     let _ = std::fs::remove_dir_all(dossier);
 }

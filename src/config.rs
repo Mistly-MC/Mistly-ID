@@ -21,6 +21,13 @@ pub struct Fournisseur {
     pub secret: String,
 }
 
+/// Les clés du captcha Cloudflare Turnstile.
+pub struct Turnstile {
+    /// publique, écrite dans la page
+    pub cle_site: String,
+    pub secret: String,
+}
+
 pub struct Config {
     pub port: u16,
     /// Adresse publique, sans `/` final (`https://id.mistly.cc`) : émetteur (`iss`) des jetons,
@@ -31,6 +38,8 @@ pub struct Config {
     pub site: String,
     pub google: Option<Fournisseur>,
     pub discord: Option<Fournisseur>,
+    /// Captcha de la connexion et des actions du compte (`captcha.rs`) ; None : pas de captcha.
+    pub turnstile: Option<Turnstile>,
     /// Jeton de l'API d'administration (32 caractères ou plus), sinon pas d'administration.
     pub admin: Option<String>,
     /// Les propriétaires (`MISTID_ADMINS`, identifiants Mist ID séparés par des virgules) : toujours
@@ -79,6 +88,12 @@ impl Config {
         if admin.as_ref().is_some_and(|a| a.len() < 32) {
             return Err("MISTID_ADMIN_TOKEN doit faire au moins 32 caractères".into());
         }
+        let turnstile = match (var("TURNSTILE_SITE_KEY"), var("TURNSTILE_SECRET_KEY")) {
+            (Some(cle_site), Some(secret)) => Some(Turnstile { cle_site, secret }),
+            (None, None) => None,
+            // une seule des deux : le captcha serait absent ou refuserait tout le monde
+            _ => return Err("TURNSTILE_SITE_KEY et TURNSTILE_SECRET_KEY vont ensemble".into()),
+        };
         Ok(Self {
             port: var("PORT").and_then(|p| p.parse().ok()).unwrap_or(3100),
             url,
@@ -86,6 +101,7 @@ impl Config {
             site,
             google: fournisseur("GOOGLE"),
             discord: fournisseur("DISCORD"),
+            turnstile,
             admin,
             admins: var("MISTID_ADMINS")
                 .map(|v| v.split(',').map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect())
