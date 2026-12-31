@@ -320,7 +320,7 @@ mod tests {
 
     #[test]
     fn vignettes() {
-        for id in ["misty_cape", "misty_elytra", "early_cape", "team_cape", "shattered_cape", "cloudly", "bunny", "christmas_hat", "witch_hat", "demon_horns", "halo", "mist_wings", "demon_wings", "angel_wings", "minime"] {
+        for id in ["misty_cape", "misty_elytra", "early_cape", "team_cape", "shattered_cape", "cloudly", "bunny", "christmas_hat", "witch_hat", "demon_horns", "halo", "dark_shades", "mist_wings", "demon_wings", "angel_wings", "minime"] {
             let png = vignette(None, id, "", None).unwrap();
             let i = Image::lire(&png).unwrap();
             assert_eq!((i.largeur, i.hauteur), (COTE, COTE), "{id}");

@@ -349,6 +349,7 @@ fn modeles() -> &'static [Modele] {
             elytres("elytres", &elytres_assis),
             charger_du_jeu("demon_horns", include_str!("../public/cosmetiques/demon_horns.json")),
             charger_du_jeu("halo", include_str!("../public/cosmetiques/halo.json")),
+            charger_du_jeu("dark_shades", include_str!("../public/cosmetiques/dark_shades.json")),
             charger_du_jeu("demon_wings", include_str!("../public/cosmetiques/demon_wings.json")),
             charger_du_jeu("angel_wings", include_str!("../public/cosmetiques/angel_wings.json")),
             minime("minime-cg", false, 1.0),
@@ -376,7 +377,7 @@ fn forme(id: &str, teinte: &str) -> Option<(&'static str, String)> {
         "misty_cape" | "early_cape" => ("cape", format!("cosm-{id}.png")),
         "team_cape" | "shattered_cape" => ("cape_animee", format!("cosm-{id}.png")),
         "misty_elytra" => ("elytres", "cosm-misty_cape.png".into()),
-        "bunny" | "christmas_hat" | "cloudly" | "witch_hat" | "demon_horns" | "halo" | "demon_wings" | "angel_wings" => (modeles().iter().find(|m| m.nom == id)?.nom, format!("cosm-{id}.png")),
+        "bunny" | "christmas_hat" | "cloudly" | "witch_hat" | "demon_horns" | "halo" | "dark_shades" | "demon_wings" | "angel_wings" => (modeles().iter().find(|m| m.nom == id)?.nom, format!("cosm-{id}.png")),
         "mist_wings" => ("mist_wings", format!("cosm-mist_wings-{teinte}.png")),
         _ => return None,
     })
@@ -490,6 +491,7 @@ pub fn texture(fichier: &str) -> Option<&'static [u8]> {
         "cosm-shattered_cape.png" => include_bytes!("../public/cosmetiques/shattered_cape.png"),
         "cosm-demon_horns.png" => include_bytes!("../public/cosmetiques/demon_horns.png"),
         "cosm-halo.png" => include_bytes!("../public/cosmetiques/halo.png"),
+        "cosm-dark_shades.png" => include_bytes!("../public/cosmetiques/dark_shades.png"),
         "cosm-demon_wings.png" => include_bytes!("../public/cosmetiques/demon_wings.png"),
         "cosm-angel_wings.png" => include_bytes!("../public/cosmetiques/angel_wings.png"),
         "cosm-bunny.png" => include_bytes!("../public/cosmetiques/bunny.png"),
@@ -522,7 +524,7 @@ mod tests {
         assert!(!css.contains("NaN") && !css.replace("infinite", "").contains("inf"));
         let skin = ("/account/skin/Kim", false);
         // tout le catalogue de mistly.cc a une forme ici
-        for id in ["misty_cape", "misty_elytra", "early_cape", "team_cape", "shattered_cape", "cloudly", "bunny", "christmas_hat", "witch_hat", "demon_horns", "halo", "mist_wings", "demon_wings", "angel_wings", "minime"] {
+        for id in ["misty_cape", "misty_elytra", "early_cape", "team_cape", "shattered_cape", "cloudly", "bunny", "christmas_hat", "witch_hat", "demon_horns", "halo", "dark_shades", "mist_wings", "demon_wings", "angel_wings", "minime"] {
             assert!(porte(id, "", skin).is_some(), "{id}");
             assert!(id == "minime" || texture(&debout(id, "").unwrap().2).is_some(), "{id}");
         }
